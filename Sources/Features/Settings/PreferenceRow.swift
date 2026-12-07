@@ -15,10 +15,40 @@ struct PreferenceRow<Destination: View>: View {
 
     var body: some View {
         NavigationLink {
-            destination
+            destination.modifier(SettingsSubpage(title: title))
         } label: {
             PreferenceLabel(title: title, description: description, icon: icon)
         }
+    }
+}
+
+/// Closes the whole Settings sheet from any depth. Set by `SettingsView`; a
+/// pushed screen's own `dismiss` only pops, so it cannot do this itself.
+private struct CloseSettingsKey: EnvironmentKey {
+    static let defaultValue: () -> Void = {}
+}
+
+extension EnvironmentValues {
+    var closeSettings: () -> Void {
+        get { self[CloseSettingsKey.self] }
+        set { self[CloseSettingsKey.self] = newValue }
+    }
+}
+
+/// The Settings header on a screen pushed below a sub-screen (What's New under
+/// About), so the deeper level reads like every other: back, centred title,
+/// close - not the system bar.
+struct SettingsSubpage: ViewModifier {
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeSettings) private var closeSettings
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                SettingsHeader(title: title, onBack: { dismiss() }) { closeSettings() }
+            }
     }
 }
 

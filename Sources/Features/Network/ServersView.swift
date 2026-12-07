@@ -24,6 +24,8 @@ struct ServersView: View {
     @ObservedObject private var browser = NetworkBrowser.shared
     @ObservedObject private var servers = NetworkServerStore.shared
     @Environment(\.screenChrome) private var chrome
+    /// Set when shown as its own page over the app (like Downloads): adds Close.
+    var onClose: (() -> Void)? = nil
 
     @State private var editingSource: IPTVSource?
     @State private var editingPassword = ""
@@ -74,15 +76,27 @@ struct ServersView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(PanuraTheme.background)
         .safeAreaInset(edge: .top, spacing: 0) { bar }
+        // Add, fixed at the foot of the page.
+        // The empty state carries its own button, so only the list needs it.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !(iptv.sources.isEmpty && servers.servers.isEmpty) {
+                addMenu("Add server", filled: true)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
+                    .background(PanuraTheme.background)
+            }
+        }
     }
 
     private var bar: some View {
         HStack(spacing: 10) {
-            Text("Media Servers")
-                .font(.headline)
+            PageMark()
                 .frame(maxWidth: .infinity, alignment: .leading)
-            addMenu("Add")
+            if let onClose { SheetCloseButton(action: onClose) }
         }
+        // Page name centred in the mark's row.
+        .overlay { Text("Media Servers").font(.headline).allowsHitTesting(false) }
         .padding(.horizontal, 12)
         .frame(height: 52)
         .background(chrome)

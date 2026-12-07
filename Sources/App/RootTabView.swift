@@ -98,6 +98,8 @@ struct RootTabView: View {
     @State private var showClearData = false
     /// Downloads, opened from the header as a sheet.
     @State private var showDownloads = false
+    /// Media Servers: its own page over the app, like Downloads.
+    @State private var showServers = false
 
     var body: some View {
         shell
@@ -159,7 +161,9 @@ struct RootTabView: View {
             if open { DownloadStore.shared.unseen = false }
         }
         .sheet(isPresented: $showSettings) {
-            SettingsView(deepLink: $settingsDeepLink)
+            SettingsView(deepLink: $settingsDeepLink) {
+                withAnimation(.easeOut(duration: 0.15)) { showClearData = true }
+            }
         }
         .task {
             #if DEBUG
@@ -225,10 +229,7 @@ struct RootTabView: View {
                     connectedTV: castDeviceName,
                     ground: deepChrome,
                     seat: selection.chrome(privateBrowsing: session.privateMode),
-                    onSwitcher: {
-                        withAnimation(PanelMetrics.motion) { showSwitcher = true }
-                    },
-                    onHome: { select(.home) },
+                    onSelect: select,
                     onDownloads: { withAnimation(.easeOut(duration: 0.25)) { showDownloads = true } }
                 ) { menuRows }
                 .frame(height: chrome.visible ? Self.chromeHeight : 0, alignment: .bottom)
@@ -273,6 +274,18 @@ struct RootTabView: View {
             .allowsHitTesting(showDownloads)
             .accessibilityHidden(!showDownloads)
             .zIndex(2.2)
+            // Media Servers: the Downloads page's shape - over everything,
+            // slides up, closes back to the section underneath.
+            ServersView(onClose: { withAnimation(.easeOut(duration: 0.25)) { showServers = false } })
+                .environment(\.screenChrome, AppChrome.bar)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    Color.clear.frame(height: AppChrome.bottomInset)
+                }
+                .offset(y: showServers ? 0 : UIScreen.main.bounds.height)
+                .opacity(showServers ? 1 : 0)
+                .allowsHitTesting(showServers)
+                .accessibilityHidden(!showServers)
+                .zIndex(2.2)
             if showSwitcher {
                 ShellSwitcher(
                     current: selection,
@@ -364,26 +377,6 @@ struct RootTabView: View {
             settingsDeepLink = .about
             showSettings = true
         } label: { Label("About", systemImage: "info.circle") }
-
-        Divider()
-
-        // The community and the clean-up, at the foot, where Home's own foot
-        // buttons used to hold them. A menu cannot paint Telegram its blue;
-        // Clear Data is red by its role, which is the colour that matters.
-        Button {
-            // The app if it is installed, the web page if not. Asked by
-            // opening rather than by `canOpenURL`, which needs the scheme
-            // declared in Info.plist to answer truthfully.
-            UIApplication.shared.open(URL(string: "tg://resolve?domain=panura_player")!) { opened in
-                if !opened {
-                    UIApplication.shared.open(URL(string: "https://t.me/panura_player")!)
-                }
-            }
-        } label: { Label("Telegram", systemImage: "paperplane.fill") }
-
-        Button(role: .destructive) {
-            withAnimation(.easeOut(duration: 0.15)) { showClearData = true }
-        } label: { Label("Clear Data", systemImage: "trash") }
     }
 
     private var content: some View {
@@ -529,7 +522,6 @@ struct RootTabView: View {
                 )
             }
             layer(.videos) { LocalVideosView() }
-            layer(.ftp) { ServersView() }
             // Only the ones that are actually in the strip. A destination
             // nobody has added is not composed at all, which is the difference
             // between an opt-in tab and a hidden one.
@@ -592,7 +584,13 @@ struct RootTabView: View {
         session.showBar()
         // A section picked from anywhere closes the Downloads page over it.
         if showDownloads { withAnimation(.easeInOut(duration: 0.2)) { showDownloads = false } }
+        if showServers, destination != .ftp {
+            withAnimation(.easeInOut(duration: 0.2)) { showServers = false }
+        }
         switch destination {
+        case .ftp:
+            withAnimation(.easeOut(duration: 0.25)) { showServers = true }
+            return
         // These open over whatever you were doing and hand it back when they
         // close, rather than replacing it.
         case .settings:

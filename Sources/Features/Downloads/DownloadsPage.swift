@@ -38,6 +38,9 @@ struct DownloadsPage: View {
             .navigationTitle("Downloads")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    PageMark()
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     SheetCloseButton(action: onClose)
                 }

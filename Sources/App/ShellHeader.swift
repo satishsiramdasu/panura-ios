@@ -1,66 +1,53 @@
 import SwiftUI
 
-/// The app's one permanent row, and since the tab strip came out, the only
-/// thing on screen that says where you are.
+/// The app's one permanent row.
 ///
-///     ╭──────────────────────╮
-///     │ [mark] Panura v1.1   │                  [cast] [menu]
-///     │  ◉ WEB BROWSER ⌄     │
+///     [mark] Panura   ╭Home╮ Web  Local      [dl] [cast] [menu]
+///            Video Browser ┘ └
 ///
-/// **The seat.** The block holding the mark is drawn as the strip's selected
-/// tab was — the seat colour, rounded at the top, running to the bottom edge —
-/// because with one destination open at a time there is one seat, and the mark
-/// sits in it. It hugs its contents rather than spanning the row, or it reads
-/// as a bar rather than a tab.
-///
-/// **The seat is the switcher.** A logo on its own is not legibly a button, so
-/// the line under the name says which section you are in, with that section's
-/// glyph in its colour and a chevron, which is the shape every title switcher
-/// uses. Tapping it lists the places the app has (see `ShellSwitcher`).
-///
-/// Ported from Android's `ShellHeader`, which took the strip out first: it
-/// spent its height on every screen keeping four labels permanently visible,
-/// and most switching anybody does is Home to the browser and back, which
-/// Home's own search row already does in one tap.
+/// Identity on the left (mark, name, version under the name), the three places
+/// you stay in the middle, the actions true everywhere on the right. The open
+/// tab is drawn as the old strip's seat — the seat colour, rounded at the top,
+/// running to the bottom edge so it joins what it opened onto. The tagline line
+/// gives way to the television's name while casting. Mirrors Android's
+/// `ShellHeader`.
 struct ShellHeader<MenuContent: View>: View {
-    /// The section on screen, named on the line under the app's name.
+    /// The section on screen; its tab is the lit one.
     let section: AppDestination
-    /// Joins the section rather than replacing it: with only the TV's name
-    /// there, nothing said whether you were in the browser or your videos.
     var connectedTV: String?
     /// The ground: neutral everywhere, violet for private browsing.
     var ground: Color = AppChrome.bar
     var seat: Color = AppChrome.seat
-    let onSwitcher: () -> Void
-    /// Goes Home. Used by the mark in every section but Home.
-    var onHome: () -> Void = {}
-    /// Opens the Downloads sheet.
+    /// Picks one of the tabs.
+    let onSelect: (AppDestination) -> Void
+    /// Opens the Downloads page.
     var onDownloads: () -> Void = {}
-    /// The rows behind the menu button, supplied by the shell so this view
-    /// stays about layout. A `Menu` anchors beside the control it belongs to.
+    /// The rows behind the menu button, supplied by the shell.
     @ViewBuilder var menu: MenuContent
 
     static var height: CGFloat { 58 }
 
-    private var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    }
+    static var tabs: [(AppDestination, String)] { [(.home, "Home"), (.web, "Web"), (.videos, "Local")] }
 
     var body: some View {
         HStack(spacing: 0) {
-            seatBlock
-            Spacer(minLength: 8)
-            // Their own row, each a 44-point target with nothing between them,
-            // so the ink is spaced by the targets alone and evenly. With the
-            // row's spacing added on top they sat wide and uneven.
+            Image("AppLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 30, height: 30)
+                .accessibilityHidden(true)
+            identity
+                .padding(.leading, 8)
+                .padding(.trailing, 8)
+                .fixedSize()
+            tabRow
             HStack(spacing: 0) {
-                // Downloads, then cast, then the menu — Android's order.
                 DownloadsHeaderButton(action: onDownloads)
                 CastToolbarButton()
                     .frame(width: 44, height: 44)
                 menuButton
             }
-            // The seat gives way on a narrow row, never the buttons.
+            // The tabs give way on a narrow row, never the buttons.
             .layoutPriority(1)
             .fixedSize()
         }
@@ -70,119 +57,61 @@ struct ShellHeader<MenuContent: View>: View {
         .background(ground)
     }
 
-    private var seatBlock: some View {
-        HStack(spacing: 10) {
-            markSlot
-            // The name and the line under it open the switcher from every
-            // section, as they always did; only the mark beside them changes.
-            Button(action: onSwitcher) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text("Panura")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(PanuraTheme.onSurface)
-                            .lineLimit(1)
-                        if !appVersion.isEmpty {
-                            Text("v\(appVersion)")
-                                .font(.system(size: 9, weight: .semibold))
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(PanuraTheme.accentSoft, in: RoundedRectangle(cornerRadius: 4))
-                                .foregroundStyle(PanuraTheme.accent)
-                        }
-                    }
-                    sectionLine
-                }
-                .padding(.trailing, 16)
-                // Fixed point sizes keep the row at 58pt at any text size; on the
-                // narrowest phones the name and section line shrink rather than
-                // push the buttons off the row.
-                .minimumScaleFactor(0.8)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(section.placeName). Switch section")
-        }
-        .padding(.leading, 14)
-        .background(
-            TopRoundedRectangle(radius: 20).fill(seat)
-        )
-    }
-
-    /// The Panura logo on Home, and in every other section a Home button in its
-    /// place (Android 1077c08, ee2eec5). The two swap with a fade and a scale
-    /// from and to 0.6.
-    ///
-    /// One slot rather than a Home button beside the logo: beside it there was
-    /// under 48 points left between the seat and the Downloads button at large
-    /// text. And no one-time hint that the logo goes Home — it was tried and
-    /// dropped; the button is simply always there.
-    ///
-    /// On Home the logo is part of the title, so it opens the switcher like the
-    /// name does; elsewhere it is its own target and goes Home.
-    private var markSlot: some View {
-        let atHome = section == .home
-        return Button(action: atHome ? onSwitcher : onHome) {
-            ZStack {
-                if atHome {
-                    Image("AppLogo")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 32, height: 32)
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
-                } else {
-                    Image(systemName: "house.fill")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(PanuraTheme.accent)
-                        .frame(width: 32, height: 32)
-                        .background(
-                            PanuraTheme.accent.opacity(0.18),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        )
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
-                }
-            }
-            .frame(width: 32, height: 32)
-            .animation(.easeInOut(duration: 0.38), value: atHome)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(atHome ? "Panura. Switch section" : "Home")
-    }
-
-    private var sectionLine: some View {
-        HStack(spacing: 4) {
-            // The open section's own glyph, in its own colour. Home keeps the
-            // app's tagline and no glyph: somebody who has just arrived is the
-            // only person the tagline is for, and Home is where they are.
-            if section != .home {
-                Image(systemName: section.placeIcon)
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(section.markColor)
-            }
-            Text(section == .home ? "VIDEO BROWSER" : section.placeName.uppercased())
-                .font(.system(size: 9, weight: .medium))
-                .tracking(1.6)
-                .foregroundStyle(PanuraTheme.onSurfaceVariant)
+    private var identity: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Panura")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(PanuraTheme.onSurface)
                 .lineLimit(1)
             if let connectedTV, !connectedTV.isEmpty {
-                Circle()
-                    .fill(PanuraTheme.accent)
-                    .frame(width: 5, height: 5)
-                    .padding(.leading, 2)
-                Text(connectedTV)
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(PanuraTheme.accent)
+                HStack(spacing: 3) {
+                    Circle()
+                        .fill(PanuraTheme.accent)
+                        .frame(width: 5, height: 5)
+                    Text(connectedTV)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(PanuraTheme.accent)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 60, alignment: .leading)
+                }
+            } else {
+                // The tagline, as on Android. The version lives in About.
+                Text("Video Browser")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 90, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
             }
-            Image(systemName: "chevron.down")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(PanuraTheme.onSurfaceVariant)
         }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var tabRow: some View {
+        HStack(spacing: 0) {
+            ForEach(Self.tabs, id: \.0) { tab in
+                let destination = tab.0
+                let label = tab.1
+                let selected = section == destination
+                Button { onSelect(destination) } label: {
+                    Text(label)
+                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? PanuraTheme.onSurface : PanuraTheme.onSurfaceVariant)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(
+                            TopRoundedRectangle(radius: 14)
+                                .fill(selected ? seat : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .frame(height: Self.height * 0.72)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .animation(.easeInOut(duration: 0.2), value: section)
     }
 
     /// Everything that is not a place. A `Menu`, so it hangs off its button.

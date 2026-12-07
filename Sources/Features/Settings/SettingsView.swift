@@ -49,21 +49,21 @@ struct SettingsHeader: View {
     let onClose: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             if let onBack {
                 GlassCircleButton(systemImage: "chevron.left", label: "Back", action: onBack)
-            } else {
-                Color.clear.frame(width: 44, height: 44)
             }
-
-            Spacer(minLength: 0)
-            // Bold on every level, matching the root and the Library.
-            Text(title)
-                .font(.headline.weight(.bold))
-                .lineLimit(1)
             Spacer(minLength: 0)
 
             SheetCloseButton(.standalone, action: onClose)
+        }
+        // Bold on every level, centred in the mark's row.
+        .overlay {
+            Text(title)
+                .font(.headline.weight(.bold))
+                .lineLimit(1)
+                .padding(.horizontal, 100)
+                .allowsHitTesting(false)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -77,6 +77,8 @@ struct SettingsView: View {
     /// Cleared once acted on, so Back returns to the root rather than bouncing
     /// straight in again.
     var deepLink: Binding<SettingsScreen?> = .constant(nil)
+    /// Clear Data lives here now, not in the app menu.
+    var onClearData: () -> Void = {}
 
     @State private var confirmReset = false
     @State private var didReset = false
@@ -168,10 +170,19 @@ struct SettingsView: View {
                         icon: didReset ? "checkmark" : "arrow.counterclockwise",
                         tint: didReset ? PanuraTheme.success : PanuraTheme.error
                     ) { confirmReset = true }
+                    PreferenceButton(
+                        title: "Clear data",
+                        description: "History, cache, cookies and more",
+                        icon: "trash",
+                        tint: PanuraTheme.error
+                    ) {
+                        dismiss()
+                        onClearData()
+                    }
                 } header: {
                     Text("Data")
                 } footer: {
-                    Text("Bookmarks, history and Continue Watching are kept — this resets preferences only.")
+                    Text("Reset settings keeps bookmarks, history and Continue Watching. Clear data removes what you choose.")
                 }
             }
             .navigationDestination(for: SettingsScreen.self) { screen in
@@ -214,6 +225,8 @@ struct SettingsView: View {
                 Text("Playback, browser and detection preferences go back to their defaults.")
             }
         }
+        // On the stack, so screens pushed at any depth can close the sheet.
+        .environment(\.closeSettings, { dismiss() })
     }
 
     /// Preferences only. Bookmarks, history and resume points are things the

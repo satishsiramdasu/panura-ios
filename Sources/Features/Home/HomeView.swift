@@ -37,8 +37,8 @@ struct HomeView: View {
                 // The order Android settled on: the page you were reading,
                 // the sites you keep, what you were watching, the places the
                 // tab strip used to hold, then the two ways to play something
-                // you already have. Watch History, Clear Data, Share and
-                // Telegram have gone to the header menu and the Library.
+                // you already have. Watch History, Clear Data and Share
+                // have gone to the header menu and the Library.
                 VStack(alignment: .leading, spacing: 28) {
                     if let last = store.lastVisited { continueBrowsingCard(last) }
                     bookmarksSection
@@ -174,10 +174,13 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeader("Explore")
             HStack(spacing: 10) {
-                optionTile("Web Browser", systemImage: "globe") { onOpenSection(.web) }
-                optionTile("Local Videos", systemImage: "film") { onOpenSection(.videos) }
+                // Web and Local are header tabs, so their tiles went.
                 optionTile("Media Servers", systemImage: "server.rack") { onOpenSection(.ftp) }
                 optionTile("Watch Later", systemImage: "clock.fill") { openLibrary(.later) }
+                optionTile("Watch History", systemImage: "clock.arrow.circlepath") { openLibrary(.history) }
+                optionTile("Downloads", systemImage: "arrow.down.circle") {
+                    DownloadStore.shared.presentRequest = true
+                }
             }
             .padding(.horizontal, 16)
         }
