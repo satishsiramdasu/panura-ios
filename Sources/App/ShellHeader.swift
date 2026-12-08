@@ -45,14 +45,14 @@ struct ShellHeader<MenuContent: View>: View {
         ]
     }
 
-    private static let seatTopGap: CGFloat = 6
-    private static let corner: CGFloat = 20
+    private static var seatTopGap: CGFloat { 6 }
+    private static var corner: CGFloat { 20 }
     /// Points the row spends tucking seats behind each other.
-    private static let overlapBudget: CGFloat = 16
+    private static var overlapBudget: CGFloat { 16 }
     /// Extra width the open seat takes.
-    private static let selectedBonus: CGFloat = 12
+    private static var selectedBonus: CGFloat { 12 }
     /// Room a closed seat keeps on the side the open seat lies over.
-    private static let clearance: CGFloat = 5
+    private static var clearance: CGFloat { 5 }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
