@@ -1,16 +1,16 @@
 import SwiftUI
 
-/// The app's one permanent row.
+/// The app's one permanent row: the tab strip, folded into the header.
 ///
-///     [mark] Panura   ╭Home╮ Web  Local      [dl] [cast] [menu]
-///            Video Browser ┘ └
+///     ╭[mark] Panura╮╭🌐╮╭🎞╮              [dl] [cast] [menu]
+///     │ Video Browser││  ││  │
 ///
-/// Identity on the left (mark, name, version under the name), the three places
-/// you stay in the middle, the actions true everywhere on the right. The open
-/// tab is drawn as the old strip's seat — the seat colour, rounded at the top,
-/// running to the bottom edge so it joins what it opened onto. The tagline line
-/// gives way to the television's name while casting. Mirrors Android's
-/// `ShellHeader`.
+/// Home is the mark itself. The open seat shows its glyph, title and tagline;
+/// the others their glyph alone (their title too on a regular-width screen).
+/// Overlapping seats, the open one in front in the panel's colour and joined
+/// to it, the others shaded toward it with a lit edge on their exposed side,
+/// all moving on one spring. The tagline gives way to the television's name
+/// while casting. Mirrors Android's `ShellHeader`.
 struct ShellHeader<MenuContent: View>: View {
     /// The section on screen; its tab is the lit one.
     let section: AppDestination
@@ -25,93 +25,194 @@ struct ShellHeader<MenuContent: View>: View {
     /// The rows behind the menu button, supplied by the shell.
     @ViewBuilder var menu: MenuContent
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
     static var height: CGFloat { 58 }
 
-    static var tabs: [(AppDestination, String)] { [(.home, "Home"), (.web, "Web"), (.videos, "Local")] }
+    struct Tab {
+        let destination: AppDestination
+        let title: String
+        let tagline: String
+        /// SF Symbol; nil draws the Panura mark.
+        let icon: String?
+    }
+
+    static var tabs: [Tab] {
+        [
+            Tab(destination: .home, title: "Home", tagline: "Video Browser", icon: nil),
+            Tab(destination: .web, title: "Web", tagline: "Browse & Play", icon: "globe"),
+            Tab(destination: .videos, title: "Local", tagline: "Device Videos", icon: "film"),
+        ]
+    }
+
+    private static let seatTopGap: CGFloat = 6
+    private static let corner: CGFloat = 20
+    /// Points the row spends tucking seats behind each other.
+    private static let overlapBudget: CGFloat = 16
+    /// Extra width the open seat takes.
+    private static let selectedBonus: CGFloat = 12
+    /// Room a closed seat keeps on the side the open seat lies over.
+    private static let clearance: CGFloat = 5
 
     var body: some View {
-        HStack(spacing: 0) {
-            Image("AppLogo")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 30, height: 30)
-                .accessibilityHidden(true)
-            identity
-                .padding(.leading, 8)
-                .padding(.trailing, 8)
-                .fixedSize()
-            tabRow
+        HStack(alignment: .bottom, spacing: 0) {
+            strip
+            Spacer(minLength: 0)
             HStack(spacing: 0) {
                 DownloadsHeaderButton(action: onDownloads)
                 CastToolbarButton()
                     .frame(width: 44, height: 44)
                 menuButton
             }
+            .frame(maxHeight: .infinity)
             // The tabs give way on a narrow row, never the buttons.
             .layoutPriority(1)
             .fixedSize()
         }
-        .padding(.leading, 12)
+        .padding(.leading, 8)
         .padding(.trailing, 4)
         .frame(height: Self.height)
         .background(ground)
     }
 
-    private var identity: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text("Panura")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(PanuraTheme.onSurface)
-                .lineLimit(1)
-            if let connectedTV, !connectedTV.isEmpty {
-                HStack(spacing: 3) {
-                    Circle()
-                        .fill(PanuraTheme.accent)
-                        .frame(width: 5, height: 5)
-                    Text(connectedTV)
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(PanuraTheme.accent)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: 60, alignment: .leading)
-                }
-            } else {
-                // The tagline, as on Android. The version lives in About.
-                Text("Video Browser")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                    .lineLimit(1)
-            }
-        }
-        .accessibilityElement(children: .combine)
+    private var selectedIndex: Int {
+        Self.tabs.firstIndex { $0.destination == section } ?? 0
     }
 
-    private var tabRow: some View {
-        HStack(spacing: 0) {
-            ForEach(Self.tabs, id: \.0) { tab in
-                let destination = tab.0
-                let label = tab.1
-                let selected = section == destination
-                Button { onSelect(destination) } label: {
-                    Text(label)
-                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? PanuraTheme.onSurface : PanuraTheme.onSurfaceVariant)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(
-                            TopRoundedRectangle(radius: 14)
-                                .fill(selected ? seat : Color.clear)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .frame(height: Self.height * 0.72)
-                .accessibilityAddTraits(selected ? .isSelected : [])
+    private var strip: some View {
+        let tabs = Self.tabs
+        let open = selectedIndex
+        let laps = Self.overlaps(tabs.count, open)
+        let labelled = sizeClass == .regular
+        return HStack(spacing: 0) {
+            ForEach(Array(tabs.enumerated()), id: \.offset) { index, tab in
+                seatView(tab, index: index, open: open, labelled: labelled)
+                    .padding(.leading, index == 0 ? 0 : -laps[index - 1])
+                    .zIndex(index == open ? 100 : -Double(abs(index - open)))
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .animation(.easeInOut(duration: 0.2), value: section)
+        .padding(.top, Self.seatTopGap)
+        .frame(maxHeight: .infinity, alignment: .bottom)
+        .animation(.spring(response: 0.38, dampingFraction: 0.84), value: section)
+    }
+
+    private func seatView(_ tab: Tab, index: Int, open: Int, labelled: Bool) -> some View {
+        let selected = index == open
+        let clearStart = index > open ? Self.clearance : 0
+        let clearEnd = index < open ? Self.clearance : 0
+        let shape = TopRoundedRectangle(radius: Self.corner)
+        return Button { onSelect(tab.destination) } label: {
+            HStack(spacing: 0) {
+                glyph(tab, selected: selected)
+                if labelled && !selected {
+                    Text(tab.title)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                        .lineLimit(1)
+                        .padding(.leading, 8)
+                        .transition(.opacity)
+                }
+                if selected {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(index == 0 ? "Panura" : tab.title)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(PanuraTheme.onSurface)
+                            .lineLimit(1)
+                        subtitle(tab)
+                    }
+                    .fixedSize()
+                    .padding(.leading, 10)
+                    .transition(.opacity)
+                }
+            }
+            .padding(.leading, 12 + clearStart)
+            .padding(.trailing, 12 + clearEnd)
+            .frame(minWidth: 60 + (selected ? Self.selectedBonus : 0) + clearStart + clearEnd)
+            .frame(maxHeight: .infinity)
+            .background(
+                ZStack {
+                    shape.fill(ground)
+                    shape.fill(selected ? AnyShapeStyle(seat) : AnyShapeStyle(leaning(index, open)))
+                    shape.stroke(litEdge(selected: selected, index: index, open: open), lineWidth: 1)
+                }
+            )
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tab.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func glyph(_ tab: Tab, selected: Bool) -> some View {
+        if let icon = tab.icon {
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(selected ? PanuraTheme.accent : PanuraTheme.onSurfaceVariant)
+                .frame(width: 24, height: 24)
+        } else {
+            Image("AppLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 30, height: 30)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Tagline, or the TV while casting.
+    @ViewBuilder
+    private func subtitle(_ tab: Tab) -> some View {
+        if let connectedTV, !connectedTV.isEmpty {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(PanuraTheme.accent)
+                    .frame(width: 6, height: 6)
+                Text(connectedTV)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(PanuraTheme.accent)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 96, alignment: .leading)
+            }
+        } else {
+            Text(tab.tagline)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                .lineLimit(1)
+        }
+    }
+
+    /// How far each seat is tucked under the one before it; deeper further from the open seat.
+    private static func overlaps(_ seats: Int, _ open: Int) -> [CGFloat] {
+        guard seats > 1 else { return [] }
+        let weights: [CGFloat] = (1..<seats).map { join in
+            let distance = join <= open ? CGFloat(open - join) : CGFloat(join - open - 1)
+            return max(distance, 0) + 1
+        }
+        let total = weights.reduce(0, +)
+        return weights.map { (overlapBudget * $0 / total).rounded(.down) }
+    }
+
+    /// An unselected seat, shaded toward the open one.
+    private func leaning(_ index: Int, _ open: Int) -> LinearGradient {
+        let far = PanuraTheme.surfaceContainerHigh.opacity(0.20)
+        let near = seat.opacity(0.55)
+        let colors = open > index ? [far, near] : [near, far]
+        return LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
+    }
+
+    /// The lit edge: brightest at the top, gone on whichever side is tucked under.
+    private func litEdge(selected: Bool, index: Int, open: Int) -> LinearGradient {
+        let lit = Color.white.opacity(selected ? 0.10 : 0.16)
+        if selected {
+            return LinearGradient(colors: [lit, .clear], startPoint: .top, endPoint: .bottom)
+        }
+        let coveredRight = open > index
+        return LinearGradient(
+            stops: [.init(color: lit, location: 0), .init(color: .clear, location: 0.55)],
+            startPoint: coveredRight ? .topLeading : .topTrailing,
+            endPoint: coveredRight ? .bottomTrailing : .bottomLeading
+        )
     }
 
     /// Everything that is not a place. A `Menu`, so it hangs off its button.
