@@ -627,7 +627,8 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     func selectSubtitle(_ id: Int) {
         if id >= Self.sidecarBase {
             let index = id - Self.sidecarBase
-            guard let item, item.subtitles.indices.contains(index) else { return }
+            guard let item, item.subtitles.indices.contains(index),
+                  !item.subtitles[index].isImage else { return }
             // One subtitle at a time: the stream's own goes off.
             if let group = legibleGroup { player.currentItem?.select(nil, in: group) }
             currentSubtitleId = id
@@ -683,7 +684,9 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     }
 
     private static func sidecarTracks(_ item: MediaItem?) -> [PlayerTrack] {
-        (item?.subtitles ?? []).enumerated().map {
+        // Image tracks keep their index (ids map back into `item.subtitles`)
+        // but are not offered: this player can only draw text.
+        (item?.subtitles ?? []).enumerated().filter { !$0.element.isImage }.map {
             PlayerTrack(id: sidecarBase + $0.offset, name: $0.element.displayName)
         }
     }

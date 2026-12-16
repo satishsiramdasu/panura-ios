@@ -215,6 +215,31 @@ final class BrowserModel: ObservableObject {
         )
         foundVideos.append(video)
         if direct { startProbe(video) }
+        if Self.looksPlaylist(url, contentType: contentType) {
+            scanImageSubtitles(url, headers: headers)
+        }
+    }
+
+    private static func looksPlaylist(_ url: URL, contentType: String?) -> Bool {
+        if let type = contentType?.lowercased(), type.contains("mpegurl") { return true }
+        let path = url.path.lowercased()
+        return path.hasSuffix(".m3u8") || path.hasSuffix(".m3u")
+    }
+
+    /// Image subtitles the master names as `#OTT-SUB-IMG` comments. The page's
+    /// hooks cannot see them: the players fetch the master body natively.
+    private func scanImageSubtitles(_ url: URL, headers: [String: String]) {
+        let page = currentURL
+        Task { [weak self] in
+            let tracks = await ImageSubtitles.fetch(url, headers: headers)
+            guard let self, self.currentURL == page else { return }
+            for track in tracks {
+                let key = track.url.absoluteString
+                guard !self.seenSubs.contains(key) else { continue }
+                self.seenSubs.insert(key)
+                self.foundSubtitles.append(track)
+            }
+        }
     }
 
     // MARK: a tapped link to a video file
@@ -323,6 +348,18 @@ final class BrowserModel: ObservableObject {
         let key = url.absoluteString
         guard !seenSubs.contains(key) else { return }
         seenSubs.insert(key)
+        // A bitmap sidecar (`.sup`, `.idx`) is binary: the text check below
+        // would find no cues and drop it. Listed as an image track instead.
+        if let codec = ImageSubtitles.codec(for: url) {
+            foundSubtitles.append(SubtitleTrack(
+                url: url,
+                label: label.isEmpty ? ImageSubtitles.label(language: language, codec: codec) : label,
+                language: language,
+                isImage: true,
+                codec: codec
+            ))
+            return
+        }
         // A `.vtt` can be a strip of scrubbing thumbnails rather than words —
         // JW Player's thumbnails track. Listed as a subtitle it was a track
         // with nothing to say; read once, it goes to the scrub preview instead.

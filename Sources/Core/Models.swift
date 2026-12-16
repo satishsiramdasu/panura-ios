@@ -203,6 +203,12 @@ struct SubtitleTrack: Identifiable, Hashable {
     let url: URL
     let label: String
     let language: String
+    /// A bitmap subtitle (PGS `.sup`, VobSub `.idx`) rather than text. Only VLC
+    /// draws these: the Apple player's overlay and every cast receiver read
+    /// text cues, so they skip image tracks.
+    var isImage: Bool = false
+    /// The format an image track arrived as (`pgs`, `vobsub`), when known.
+    var codec: String? = nil
 
     /// Best available display name.
     var displayName: String {

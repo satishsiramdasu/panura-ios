@@ -372,7 +372,7 @@ enum ExtractionScript {
         if (!url || typeof url !== 'string') return false;
         if (url.indexOf('blob:') === 0 || url.indexOf('data:') === 0) return false;
         var l = url.toLowerCase().split('?')[0].split('#')[0];
-        if (!/\.(vtt|srt|ass|ssa|ttml|dfxp)$/.test(l)) return false;
+        if (!/\.(vtt|srt|ass|ssa|ttml|dfxp|sup|idx)$/.test(l)) return false;
         // .vtt is also used for thumbnail sprites / storyboards / chapters.
         var file = l.split('/').pop();
         return !/(thumb|thumbs|thumbnail|sprite|storyboard|chapter|preview|poster|seek)/.test(file);

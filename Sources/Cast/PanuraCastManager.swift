@@ -450,7 +450,7 @@ final class PanuraCastManager: ObservableObject {
             message.title = item.title
             message.mode = direct == nil ? "proxy" : "direct"
             message.headers = direct ?? [:]
-            message.subtitles = item.subtitles.map {
+            message.subtitles = item.subtitles.filter { !$0.isImage }.map {
                 CastSubtitle(url: $0.url.absoluteString, label: $0.label, lang: $0.language)
             }
             // Always the full captured set, never the trimmed one — the subtitle
@@ -505,7 +505,7 @@ final class PanuraCastManager: ObservableObject {
         message.proxyUrl = proxyURL
         message.title = item.title
         message.mode = "proxy"
-        message.subtitles = item.subtitles.map {
+        message.subtitles = item.subtitles.filter { !$0.isImage }.map {
             CastSubtitle(url: $0.url.absoluteString, label: $0.label, lang: $0.language)
         }
         message.subtitleHeaders = item.castHeaders

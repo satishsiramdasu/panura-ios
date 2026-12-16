@@ -366,7 +366,7 @@ final class CastFlow: ObservableObject {
 
     private static func subtitles(for media: MediaItem) async -> [(track: SubtitleTrack, url: URL)] {
         await PanuraCastManager.shared.serveSubtitles(
-            media.subtitles,
+            media.subtitles.filter { !$0.isImage },
             headers: media.headers.isEmpty ? media.castHeaders : media.headers
         )
     }

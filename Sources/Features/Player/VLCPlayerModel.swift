@@ -248,6 +248,12 @@ final class VLCPlayerModel: NSObject, ObservableObject {
 
         // Sidecar subtitles sniffed from the page — the stream itself usually
         // carries none, so without these there are no captions at all.
+        //
+        // Image tracks go in the same way. libVLC tries its text `subtitle`
+        // demuxer first and falls back to any demuxer that will take the file
+        // (`input_SlaveSourceAdd`): VobSub answers to "subtitle" and opens the
+        // `.sub` beside the `.idx` by swapping the extension, so the `.idx` is
+        // the URL to pass; a PGS `.sup` reaches the libavformat SUP demuxer.
         for track in item.subtitles {
             _ = player.addPlaybackSlave(track.url, type: .subtitle, enforce: false)
         }

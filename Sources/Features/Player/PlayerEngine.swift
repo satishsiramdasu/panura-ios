@@ -209,6 +209,11 @@ enum PlayerEngineKind: String, CaseIterable, Identifiable {
            ["smb", "sftp", "ftp", "ftps", "nfs"].contains(scheme) {
             return true
         }
+        // Bitmap subtitles (PGS, VobSub): the Apple player's overlay draws
+        // text cues only, so the captions would be listed and never appear.
+        if item.subtitles.contains(where: \.isImage) {
+            return true
+        }
         // A plain download is saved as `video`, with no extension to go on, so
         // its first bytes say what it is. An MKV opened in the Apple player only
         // fails and hands over.
