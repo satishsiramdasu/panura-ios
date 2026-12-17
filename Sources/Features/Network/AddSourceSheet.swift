@@ -195,12 +195,14 @@ struct AddSourceSheet: View {
                     .listRowInsets(EdgeInsets())
                 }
 
-                Section("File servers") {
+                Section {
                     row("folder.fill", "SMB", "A Windows share or a NAS") { add(.smb) }
                     row("folder.fill", "FTP", "A router or a media box") { add(.ftp) }
-                    soon("FTPS")
-                    soon("NFS")
                     row("folder.fill", "SFTP", "SSH file transfer") { add(.sftp) }
+                } header: {
+                    Text("File servers")
+                } footer: {
+                    Text("FTPS, NFS · Coming soon")
                 }
 
                 Section("Playlist servers") {
@@ -254,11 +256,6 @@ struct AddSourceSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    private func soon(_ title: String) -> some View {
-        label("folder.fill", title, "Coming soon")
-            .opacity(0.45)
     }
 
     private func label(_ glyph: String, _ title: String, _ hint: String) -> some View {
