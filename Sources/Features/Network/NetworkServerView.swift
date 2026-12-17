@@ -26,8 +26,6 @@ struct NetworkServerView: View {
         HStack(spacing: 10) {
             if browser.levels.count > 1 {
                 button("chevron.left", label: "Up a folder") { browser.up() }
-            } else {
-                button("chevron.left", label: "All servers") { browser.close() }
             }
 
             Text(browser.levels.last?.name ?? "Servers")

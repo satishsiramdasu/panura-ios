@@ -53,6 +53,11 @@ final class BrowserModel: ObservableObject {
         webView.setAllMediaPlaybackSuspended(suspended, completionHandler: nil)
     }
 
+    /// Stops whatever the page is playing, without blocking it from playing again.
+    func pauseMedia() {
+        webView?.pauseAllMediaPlayback(completionHandler: nil)
+    }
+
     func attach(_ webView: WKWebView) {
         self.webView = webView
         // The stored default decides which UA a fresh web view starts on; the

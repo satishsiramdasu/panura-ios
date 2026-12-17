@@ -76,7 +76,6 @@ struct BrowserView: View {
     var body: some View {
         ZStack(alignment: .top) {
             VStack(spacing: 0) {
-                header
                 progressBar
                 WebViewContainer(model: model)
                     // A data store cannot be swapped on a live web view, so
@@ -184,6 +183,8 @@ struct BrowserView: View {
         .onChange(of: isActive) { active in
             // Leaving the browser takes its sheets with it.
             if !active {
+                model.pauseMedia()
+                showMenu = false
                 showFoundSheet = false
                 model.directLink = nil
                 saveOptions = nil
@@ -202,7 +203,8 @@ struct BrowserView: View {
             // just left, and passing it filed the new site under the old one's
             // name. The entry lands with the host as a placeholder and the
             // onChange below fills it in when the real title arrives.
-            if let url { store.recordVisit(url: url, title: "") }
+            BrowserChrome.shared.url = url
+            if let url, url != WebViewContainer.startPage { store.recordVisit(url: url, title: "") }
             // A panel left open over a new page describes the wrong thing.
             showMenu = false
         }
@@ -214,12 +216,17 @@ struct BrowserView: View {
             }
         }
         .onChange(of: model.pageTitle) { title in
-            if let url = model.currentURL, !title.isEmpty {
+            BrowserChrome.shared.title = title
+            if let url = model.currentURL, url != WebViewContainer.startPage, !title.isEmpty {
                 store.recordVisit(url: url, title: title)
             }
         }
         .onChange(of: pendingAddress) { _ in consumePending() }
-        .onAppear { consumePending() }
+        .onChange(of: showMenu) { open in BrowserChrome.shared.menuOpen = open }
+        .onAppear {
+            bindHeader()
+            consumePending()
+        }
     }
 
     /// Opens the sheet by itself, at half height, the first time a page has a
@@ -281,158 +288,22 @@ struct BrowserView: View {
         model.load(address)
     }
 
-    // MARK: header — address pill · private switch
+    // MARK: header
+    //
+    // Drawn by the shell (`ShellBar`); this view keeps it told what page is open
+    // and answers its buttons.
 
-    /// The site's own mark opens the site panel; the address pill is only an
-    /// address again.
-    ///
-    /// The panel used to hang off a button inside the pill, which made the pill
-    /// carry three jobs — where you are, saving the page, and every browser
-    /// option — in the width of a phone. It moved to the pill's leading cell,
-    /// the slot Brave, Chrome and Safari all reserve for whatever the address
-    /// is about, and then the artwork in that cell became the site's favicon
-    /// rather than the app's mark: this is the one screen where the app is the
-    /// least interesting thing present.
-    ///
-    /// Going Home by tapping the mark went with it. That was a second way to
-    /// reach a place the tab strip already has a seat for; opening what this
-    /// site is allowed to do has no other way in.
-    private var header: some View {
-        PanuraHeader(showsGlyph: false) {
-            HStack(spacing: 8) {
-                addressPill
-                privateTile
-            }
+    private func bindHeader() {
+        let header = BrowserChrome.shared
+        header.openAddress = { withoutSheetAnimation { showAddress = true } }
+        header.toggleMenu = { toggleSitePanel() }
+        header.switchPrivate = { keepPage in switchPrivate(keepPage: keepPage) }
+        header.closePage = {
+            model.pauseMedia()
+            model.load(WebViewContainer.startPage.absoluteString)
         }
-    }
-
-    private var addressPill: some View {
-        pill.overlay(alignment: .leading) { siteTrigger }
-    }
-
-    /// The part of the pill that opens the site panel.
-    ///
-    /// **An overlay, which is the whole point.** A favicon is 30 points and
-    /// reads as decoration — a poor button for the only door to what a site is
-    /// allowed to do — so the first stretch of the pill beside it answers as
-    /// well. Done by widening the cell, that target cost a 28-point gap
-    /// between the mark and the title; as an overlay it costs nothing, because
-    /// an overlay takes no part in layout. The mark sits where it always sat,
-    /// hard against the name of the page.
-    ///
-    /// It draws nothing and it is inside the pill's own bounds, so there is no
-    /// clipping to lose a tap to. Hidden from VoiceOver: `SiteFavicon`
-    /// underneath is already the labelled button for this, and two elements
-    /// doing one job is worse than a small target.
-    private var siteTrigger: some View {
-        Rectangle()
-            .fill(.clear)
-            .frame(width: PanelMetrics.siteTriggerWidth)
-            .contentShape(Rectangle())
-            .onTapGesture { toggleSitePanel() }
-            .accessibilityHidden(true)
-    }
-
-    /// The icon for the pill's leading cell: the page's own, with a fallback
-    /// that is still the page's own.
-    ///
-    /// `model.faviconURL` is nil for the whole of every page load —
-    /// `didStartProvisionalNavigation` clears it and `FaviconScript` does not
-    /// answer until document end. Flipping private browsing rebuilds the web
-    /// view and reloads from `lastURL`, so that window is exactly when the
-    /// cell fell back to the app's mark, which is why private mode looked like
-    /// it loses the favicon. It never did; it was waiting.
-    ///
-    /// `/favicon.ico` off the page's own origin covers the wait. Every site
-    /// has had one since before any of this was standardised, and it is the
-    /// same guess `FaviconScript` makes when a page declares no icon. Same
-    /// origin, so it tells nobody anything — the rule this cell keeps is that
-    /// a favicon must never be fetched from a third-party icon service, which
-    /// would hand over every site visited.
-    private var siteIcon: URL? {
-        if let declared = model.faviconURL { return declared }
-        guard let current = model.currentURL,
-              let scheme = current.scheme, let host = current.host
-        else { return nil }
-        return URL(string: "\(scheme)://\(host)/favicon.ico")
-    }
-
-    private var pill: some View {
-            AddressPill(
-                title: model.pageTitle,
-                url: model.currentURL?.absoluteString ?? "",
-                placeholder: "Search or enter website",
-                // Private browsing colours the whole bar, not just the mark.
-                // Dropping this was a mistake: the tint is how the session
-                // announces itself, and one small mark is too quiet for a
-                // state where nothing is being written down.
-                background: session.privateMode
-                    ? PanuraTheme.incognito.opacity(0.22)
-                    : PanuraTheme.surfaceVariant,
-                onTap: { withoutSheetAnimation { showAddress = true } },
-                // The mark, in the cell every browser reserves for whatever the
-                // address is about. It was outside the pill, costing the title
-                // 48 points on a phone where the title has about a hundred; in
-                // here it does the same job and pays nothing.
-                //
-                // Back and forward are a pair again as a result. Separating them
-                // was the better arrangement when this cell was empty, and there
-                // is no arrangement where both ideas fit.
-                leading: {
-                    // The site's mark, not the app's. This is the cell every
-                    // browser uses to say what the page is, and it was saying
-                    // what the app is - on the one screen where the app is the
-                    // least interesting thing present.
-                    //
-                    // The behaviour is unchanged: it still opens the site
-                    // controls, which have no other way in. Only the artwork
-                    // is the page's.
-                    //
-                    // Its natural 30 points, and no more. A wider cell was
-                    // how the target grew, and it bought the target by pushing
-                    // the title 28 points right — a hole between the mark and
-                    // the name of the page it belongs to, which is the one
-                    // pairing in this bar that has to read as one thing.
-                    // `siteTrigger` takes the target back without it.
-                    SiteFavicon(
-                        url: siteIcon,
-                        active: showMenu,
-                        marked: siteLowered,
-                        tint: session.privateMode ? PanuraTheme.incognito : nil,
-                        label: showMenu ? "Close site controls" : "Site controls and browser menu",
-                        onTap: { toggleSitePanel() }
-                    )
-                },
-                trailing: {
-                    HStack(spacing: 0) {
-                        pillNav("chevron.left", "Back", enabled: model.canGoBack) {
-                            model.goBack()
-                        }
-                        pillNav("chevron.right", "Forward", enabled: model.canGoForward) {
-                            model.goForward()
-                        }
-                    }
-                }
-            )
-    }
-
-    /// The same tile Home has, in the same place, doing the same thing.
-    ///
-    /// This is the other screen where a session is started, and the one where
-    /// it matters most that the state is readable — the switch used to be
-    /// reachable only from inside the site panel, two taps in, with nothing on
-    /// the bar announcing which mode you were in but a faint tint.
-    private var privateTile: some View {
-        PrivateSwitchTile(
-            on: session.privateMode,
-            hasPage: model.currentURL != nil,
-            fill: session.privateMode
-                ? PanuraTheme.incognito.opacity(0.22)
-                : PanuraTheme.surfaceVariant,
-            height: 44
-        ) { keepPage in
-            switchPrivate(keepPage: keepPage)
-        }
+        header.url = model.currentURL
+        header.title = model.pageTitle
     }
 
     /// Flips private browsing whichever way it is currently pointing.
@@ -563,10 +434,24 @@ struct BrowserView: View {
         VStack(spacing: 0) {
             domainRow
             actionRow
+            navRow
             advancedSection
             Divider().padding(.horizontal, 16)
             globalControlsRow
         }
+    }
+
+    /// Back, forward and reload. They lived in the address pill, which is the
+    /// shell's now.
+    private var navRow: some View {
+        HStack(alignment: .top, spacing: 0) {
+            gridCell("chevron.left", "Back", enabled: model.canGoBack) { model.goBack() }
+            gridCell("chevron.right", "Forward", enabled: model.canGoForward) { model.goForward() }
+            gridCell("arrow.clockwise", "Reload") { model.reload() }
+            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 12)
     }
 
     /// The site the panel is about, given room to be read.

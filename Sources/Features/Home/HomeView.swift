@@ -8,9 +8,24 @@ struct HomeView: View {
     /// Home is the hub for everything without a seat in the bottom bar, so the
     /// Options grid needs a way to send you there.
     var onOpenSection: (AppDestination) -> Void = { _ in }
+    var onSettings: () -> Void = {}
+    var onAbout: () -> Void = {}
+    var onHelp: () -> Void = {}
+    var onReport: () -> Void = {}
 
     @ObservedObject private var store = BrowsingStore.shared
     @ObservedObject private var session = BrowserSession.shared
+    @ObservedObject private var browserChrome = BrowserChrome.shared
+    @ObservedObject private var iptv = IPTVStore.shared
+    @ObservedObject private var servers = NetworkServerStore.shared
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    @State private var showAddSource = false
+    @State private var editingSource: IPTVSource?
+    @State private var editingServer: NetworkServer?
+    @State private var editingPassword = ""
+    @State private var removingSource: IPTVSource?
+    @State private var removingServer: NetworkServer?
 
     @State private var showAddress = false
     @State private var showBookmarksSheet = false
@@ -34,26 +49,20 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                // The order Android settled on: the page you were reading,
-                // the sites you keep, what you were watching, the places the
-                // tab strip used to hold, then the two ways to play something
-                // you already have. Watch History, Clear Data and Share
-                // have gone to the header menu and the Library.
                 VStack(alignment: .leading, spacing: 28) {
-                    if let last = store.lastVisited { continueBrowsingCard(last) }
+                    if session.hasPage, let url = session.lastURL {
+                        openNowCard(url)
+                    } else if let last = store.lastVisited {
+                        continueBrowsingCard(last)
+                    }
                     bookmarksSection
                     if !store.continueWatching.isEmpty { continueWatchingSection }
-                    exploreSection
-                    VStack(spacing: 10) {
-                        PickVideoCard()
-                        networkStreamCard
-                    }
-                    .padding(.horizontal, 16)
+                    yourVideosSection
+                    moreSection
                 }
                 .padding(.vertical, 20)
             }
             .background(PanuraTheme.background)
-            .safeAreaInset(edge: .top, spacing: 0) { header }
             .navigationBarHidden(true)
             .overlay(alignment: .bottom) {
                 if let resumeToast {
@@ -70,6 +79,54 @@ struct HomeView: View {
         // that tapping it plays something, and browser stream URLs expire in
         // hours — Android does the same sweep from its Home for the same reason.
         .task { await store.pruneDeadResumes() }
+        .onChange(of: browserChrome.homeAddressRequest) { _ in
+            withoutSheetAnimation { showAddress = true }
+        }
+        .sheet(isPresented: $showAddSource) {
+            AddSourceSheet { showAddSource = false }
+        }
+        .sheet(item: $editingSource) { source in
+            IPTVSourceForm(
+                source: source,
+                password: $editingPassword,
+                onSave: { edited in
+                    iptv.save(edited, password: editingPassword)
+                    editingSource = nil
+                },
+                onCancel: { editingSource = nil }
+            )
+        }
+        .sheet(item: $editingServer) { server in
+            NetworkServerForm(
+                server: server,
+                password: $editingPassword,
+                onSave: { edited in
+                    servers.save(edited, password: editingPassword)
+                    editingServer = nil
+                },
+                onCancel: { editingServer = nil }
+            )
+        }
+        .alert(
+            "Remove this source?",
+            isPresented: Binding(
+                get: { removingSource != nil || removingServer != nil },
+                set: { if !$0 { removingSource = nil; removingServer = nil } }
+            )
+        ) {
+            Button("Remove", role: .destructive) {
+                if let source = removingSource { iptv.remove(source) }
+                if let server = removingServer { servers.remove(server) }
+                removingSource = nil
+                removingServer = nil
+            }
+            Button("Cancel", role: .cancel) {
+                removingSource = nil
+                removingServer = nil
+            }
+        } message: {
+            Text("It comes off Home, and the sign-in is deleted from this device.")
+        }
         .fullScreenCover(isPresented: $showAddress) {
             AddressScreen(
                 onNavigate: { text in
@@ -108,192 +165,250 @@ struct HomeView: View {
         }
     }
 
-    // MARK: starting something
-
-    /// Paste an address and play it. Same shape as Pick a video, because it
-    /// is the same kind of thing: not a place, an act.
-    private var networkStreamCard: some View {
-        actionCard(
-            icon: "dot.radiowaves.left.and.right",
-            title: "Network Stream",
-            detail: "Play a link you already have",
-            action: "Open"
-        ) { onOpenSection(.stream) }
+    private func openLibrary(_ tab: LibrarySheet.Tab) {
+        library = tab
     }
 
-    /// `PickVideoCard`'s shape, for the cards that sit with it. Kept in step
-    /// with it by hand rather than shared: that one carries a picker, a
-    /// loading state and a Photos round trip, and pulling a common card out of
-    /// it would be a worse abstraction than two views that look alike.
-    private func actionCard(
-        icon: String,
-        title: String,
-        detail: String,
-        action: String,
-        onTap: @escaping () -> Void
-    ) -> some View {
-        Button(action: onTap) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 20))
-                    .foregroundStyle(PanuraTheme.accent)
-                    .frame(width: 42, height: 42)
-                    .background(PanuraTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+    // MARK: the page that is open
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                        .lineLimit(1)
+    /// The site the browser is on, with the way to close it.
+    private func openNowCard(_ url: URL) -> some View {
+        let title = browserChrome.title.isEmpty ? (url.host ?? url.absoluteString) : browserChrome.title
+        return HStack(spacing: 12) {
+            Button {
+                onOpenSection(.web)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 20))
+                        .foregroundStyle(PanuraTheme.accent)
+                        .frame(width: 42, height: 42)
+                        .background(PanuraTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text("Open now · " + (url.host ?? ""))
+                            .font(.caption2)
+                            .foregroundStyle(PanuraTheme.accent)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Text(action)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(PanuraTheme.onAccent)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(PanuraTheme.accent, in: Capsule())
+                .contentShape(Rectangle())
             }
-            .padding(12)
-            .background(PanuraTheme.surfaceContainer, in: RoundedRectangle(cornerRadius: 16))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            Button {
+                browserChrome.closePage()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(PanuraTheme.onSurface)
+                    .frame(width: 40, height: 42)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close the page")
+        }
+        .padding(12)
+        .background(PanuraTheme.surfaceVariant, in: RoundedRectangle(cornerRadius: 16))
+        .padding(.horizontal, 16)
+    }
+
+    // MARK: your videos
+
+    /// One card per place a video can come from. The badge says what kind it is.
+    private var yourVideosSection: some View {
+        let columns = Array(
+            repeating: GridItem(.flexible(), spacing: 10),
+            count: sizeClass == .regular ? 5 : 3
+        )
+        return VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("Your Videos")
+            LazyVGrid(columns: columns, spacing: 10) {
+                sourceCard(
+                    icon: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone",
+                    title: "Internal Storage",
+                    badge: UIDevice.current.userInterfaceIdiom == .pad ? "This Tablet" : "This Phone"
+                ) { onOpenSection(.videos) }
+
+                sourceCard(icon: "link", title: "Direct Links", badge: "URL") {
+                    onOpenSection(.stream)
+                }
+
+                ForEach(iptv.sources) { source in
+                    sourceCard(
+                        icon: "play.tv.fill", title: source.displayName, badge: source.kind.label
+                    ) { open(source) }
+                    .contextMenu {
+                        Button {
+                            editingPassword = iptv.password(for: source)
+                            editingSource = source
+                        } label: { Label("Edit", systemImage: "pencil") }
+                        Button(role: .destructive) { removingSource = source } label: {
+                            Label("Remove", systemImage: "trash")
+                        }
+                    }
+                }
+
+                ForEach(servers.servers) { server in
+                    sourceCard(
+                        icon: "externaldrive.fill", title: server.displayName, badge: server.scheme.label
+                    ) {
+                        NetworkBrowser.shared.open(server, password: servers.password(for: server))
+                        onOpenSection(.ftp)
+                    }
+                    .contextMenu {
+                        Button {
+                            editingPassword = servers.password(for: server)
+                            editingServer = server
+                        } label: { Label("Edit", systemImage: "pencil") }
+                        Button(role: .destructive) { removingServer = server } label: {
+                            Label("Remove", systemImage: "trash")
+                        }
+                    }
+                }
+
+                addSourceCard
+            }
+            .padding(.horizontal, 16)
+            if !iptv.sources.isEmpty || !servers.servers.isEmpty {
+                Text("Hold a source to edit or remove it.")
+                    .font(.caption2)
+                    .foregroundStyle(PanuraTheme.onSurfaceVariant.opacity(0.7))
+                    .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private func open(_ source: IPTVSource) {
+        onOpenSection(.ftp)
+        Task {
+            await iptv.load(source)
+            // After the listing, never in front of it, and only when it
+            // loaded (docs/ads.md §5).
+            if iptv.failure == nil, iptv.hasListing {
+                AdManager.shared.showInterstitial(.servers)
+            }
+        }
+    }
+
+    private func sourceCard(
+        icon: String, title: String, badge: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 24))
+                    .foregroundStyle(PanuraTheme.accent)
+                    .frame(height: 28)
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(PanuraTheme.onSurface)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(badge.uppercased())
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                    .lineLimit(1)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity)
+            .frame(height: 108)
+            .background(PanuraTheme.surfaceContainerHigh, in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
     }
 
-    /// The places the tab strip used to keep permanently visible, as tiles on
-    /// the one screen that can spare the room. The header's switcher covers
-    /// section to section; this covers the hop from Home. Watch Later rides
-    /// with them, with a solid clock, because it is somewhere you go looking.
-    private var exploreSection: some View {
+    /// A dashed outline where the next card would go.
+    private var addSourceCard: some View {
+        Button { showAddSource = true } label: {
+            VStack(spacing: 6) {
+                Image(systemName: "plus")
+                    .font(.system(size: 24, weight: .medium))
+                    .frame(height: 28)
+                Text("Add source")
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(PanuraTheme.onSurfaceVariant)
+            .frame(maxWidth: .infinity)
+            .frame(height: 108)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(
+                        PanuraTheme.onSurfaceVariant.opacity(0.45),
+                        style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: more
+
+    /// Everything that is not a place, two to a row.
+    private var moreSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("Explore")
-            HStack(spacing: 10) {
-                // Web and Local are header tabs, so their tiles went.
-                optionTile("Media Servers", systemImage: "server.rack") { onOpenSection(.ftp) }
-                optionTile("Watch Later", systemImage: "clock.fill") { openLibrary(.later) }
-                optionTile("Watch History", systemImage: "clock.arrow.circlepath") { openLibrary(.history) }
-                optionTile("Downloads", systemImage: "arrow.down.circle") {
-                    DownloadStore.shared.presentRequest = true
+            sectionHeader("More")
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2),
+                spacing: 8
+            ) {
+                moreRow("Watch history", "clock.arrow.circlepath") { openLibrary(.history) }
+                moreRow("Watch later", "clock.fill") { openLibrary(.later) }
+                moreRow("Settings", "gearshape.fill", action: onSettings)
+                moreRow("Help", "questionmark.circle", action: onHelp)
+                moreRow("Report a problem", "exclamationmark.bubble", action: onReport)
+                if VersionStore.storeLinkReady {
+                    moreRow("Rate Panura", "star.fill") {
+                        UIApplication.shared.open(VersionStore.storeURL)
+                    }
                 }
+                ShareLink(
+                    item: VersionStore.storeLinkReady ? VersionStore.storeURL : URL(string: "https://panura.app")!,
+                    message: Text("Panura — browse, play & cast web videos.")
+                ) {
+                    moreRowLabel("Share Panura", "square.and.arrow.up")
+                }
+                .buttonStyle(.plain)
+                moreRow("About", "info.circle", action: onAbout)
             }
             .padding(.horizontal, 16)
         }
     }
 
-    private func openLibrary(_ tab: LibrarySheet.Tab) {
-        library = tab
-    }
-
-    /// One of the squares at the foot of the screen.
-    private func optionTile(
-        _ title: String,
-        systemImage: String,
-        action: @escaping () -> Void
+    private func moreRow(
+        _ title: String, _ icon: String, action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            optionTileLabel(title, systemImage: systemImage)
-        }
-        .buttonStyle(.plain)
+        Button(action: action) { moreRowLabel(title, icon) }
+            .buttonStyle(.plain)
     }
 
-    /// The drawing. Lifted out of `optionTile` because a menu form used to
-    /// share it; kept separate because the next one will.
-    private func optionTileLabel(_ title: String, systemImage: String) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: systemImage)
-                .font(.system(size: 18))
-                .foregroundStyle(PanuraTheme.accent)
-            Text(title)
-                .font(.caption2)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.primary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 14)
-        .background(PanuraTheme.surfaceVariant, in: RoundedRectangle(cornerRadius: 14))
-        .contentShape(Rectangle())
-    }
-
-    // MARK: header — a search bar, and the private switch beside it
-
-    /// Home asks one question — what do you want to watch — so its bar is a
-    /// search field and nothing else, with the one piece of state that changes
-    /// the answer standing next to it rather than hidden inside it.
-    ///
-    /// **No Panura mark in the field.** It sat in the pill's leading cell so
-    /// this bar and the browser's would read as one bar, which they do not:
-    /// the browser's pill shows a page and belongs to that page, while this
-    /// one is empty and is asking. A magnifying glass says what the control
-    /// does; a logo says which app you are in, and four tabs below already
-    /// said that.
-    private var header: some View {
-        PanuraHeader(showsGlyph: false) {
-            HStack(spacing: 8) {
-                searchPill
-                privateTile
-            }
-        }
-    }
-
-    private var searchPill: some View {
-        Button { withoutSheetAnimation { showAddress = true } } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                Text(
-                    session.privateMode
-                        ? "Search privately"
-                        : "Search Google or enter website"
-                )
-                .font(.subheadline)
+    private func moreRowLabel(_ title: String, _ icon: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 16))
                 .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                .frame(width: 22)
+            Text(title)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(PanuraTheme.onSurface)
                 .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: Self.barHeight)
-            .frame(maxWidth: .infinity)
-            // Matches the browser's address pill and the private tile beside
-            // it — see `AddressPill`.
-            .background(barFill, in: Self.pillShape)
-            .contentShape(Self.pillShape)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Search or enter website")
-    }
-
-    private var privateTile: some View {
-        PrivateSwitchTile(
-            on: session.privateMode,
-            hasPage: session.hasPage,
-            fill: barFill,
-            height: Self.barHeight
-        ) { keepPage in
-            session.setPrivateMode(!session.privateMode, keepingPage: keepPage)
-        }
-    }
-
-    /// Both halves of the bar are this tall and this colour, which is what
-    /// makes them read as one control split in two rather than as a field with
-    /// a button parked next to it.
-    private static let barHeight: CGFloat = 46
-
-    private static let pillShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-
-    private var barFill: Color {
-        // Tinted for private browsing, as the browser's own bar is — the two
-        // have to agree about what a session looks like.
-        session.privateMode
-            ? PanuraTheme.incognito.opacity(0.22)
-            : PanuraTheme.surfaceVariant
+        .padding(.horizontal, 12)
+        .frame(height: 48)
+        .background(PanuraTheme.surfaceContainer, in: RoundedRectangle(cornerRadius: 14))
+        .contentShape(RoundedRectangle(cornerRadius: 14))
     }
 
     // MARK: bookmarks

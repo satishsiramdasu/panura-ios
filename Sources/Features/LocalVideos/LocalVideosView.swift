@@ -505,6 +505,10 @@ struct LocalVideosView: View {
                 Button { showAlbums = true } label: { toolbarGlyph("folder") }
                     .buttonStyle(.plain)
 
+                Button { pickingFile = true } label: { toolbarGlyph("doc") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open from Files")
+
                 Button {
                     selecting.toggle()
                     if !selecting { selection.removeAll() }

@@ -75,7 +75,7 @@ enum PanelMetrics {
     /// separates the two without a line between them.
     static var surface: Color { PanuraTheme.surfaceContainerHigh }
     /// Header, then a hair of daylight, so the arrow has somewhere to be.
-    static var topOffset: CGFloat { PanuraHeader<AnyView>.height + 2 }
+    static var topOffset: CGFloat { 2 }
     /// The middle of the site favicon, from the left edge of the screen.
     ///
     /// Three terms and no more: the bar's own padding, the address pill's 6
@@ -91,7 +91,9 @@ enum PanelMetrics {
     /// Computed rather than written down, because `headerPadding` is smaller
     /// on a 375-point phone and an arrow three points off its button shows.
     static var glyphCentre: CGFloat {
-        AppChrome.headerPadding + 6 + SiteFavicon.size / 2
+        // The menu button in the header's pill: padding, the mark, the gap,
+        // the pill's own inset, then half the button.
+        6 + 44 + 4 + 3 + 19
     }
 
     /// How much of the bar opens the site panel.
@@ -185,11 +187,6 @@ struct PanelScaffold<Content: View>: View {
             // it — but nothing in it fires while the panel is open. The bar
             // holds the address, back, forward and the cast mark, and any of
             // them going off under an open panel is an accident.
-            Color.black.opacity(0.001)
-                .frame(height: PanuraHeader<AnyView>.height)
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onDismiss)
-
             ZStack(alignment: side.alignment) {
                 Color.black.opacity(0.32)
                     .ignoresSafeArea(edges: .bottom)

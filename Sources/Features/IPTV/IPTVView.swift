@@ -68,13 +68,6 @@ struct IPTVView: View {
 
     private var bar: some View {
         HStack(spacing: 10) {
-            glyph("chevron.left", label: "All servers") {
-                store.close()
-                query = ""
-                group = nil
-                searching = false
-            }
-
             VStack(alignment: .leading, spacing: 1) {
                 Text(store.open?.displayName ?? "Playlist")
                     .font(.headline)

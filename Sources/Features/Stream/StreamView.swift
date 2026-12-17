@@ -28,7 +28,7 @@ struct StreamView: View {
             // tab — it says which app you are in — and the wrong thing on a
             // sheet, where the app is already on screen behind it and the one
             // control that was missing is the way out.
-            .navigationTitle(model.playlist == nil ? "Network Stream" : "Playlist")
+            .navigationTitle(model.playlist == nil ? "Direct Links" : "Playlist")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

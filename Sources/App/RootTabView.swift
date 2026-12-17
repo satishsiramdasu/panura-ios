@@ -92,8 +92,6 @@ struct RootTabView: View {
     @State private var showStream = false
     @ObservedObject private var chrome = ShellChrome.shared
     @ObservedObject private var tabSet = TabSet.shared
-    /// The section list hung under the header's seat.
-    @State private var showSwitcher = false
     /// From the menu, over every section.
     @State private var showClearData = false
     /// Downloads, opened from the header as a sheet.
@@ -215,26 +213,17 @@ struct RootTabView: View {
     private var shell: some View {
         ZStack {
             VStack(spacing: 0) {
-                // Both collapse their height in place rather than sliding over
-                // the content, so nothing either of them covers can end up out
-                // of reach - the same rule the browser's address bar follows.
-                // One block, one height. The header and the strip used to
-                // collapse on separate flags, which put two things in motion in
-                // the same corner at two different moments; they are the top of
-                // the app, so they go together.
-                // No tab strip: the header's seat names the section and opens
-                // the switcher, and Home's tiles and search row cover the rest.
-                ShellHeader(
-                    section: selection,
-                    connectedTV: castDeviceName,
-                    ground: deepChrome,
-                    seat: selection.chrome(privateBrowsing: session.privateMode),
-                    onSelect: select,
-                    onDownloads: { withAnimation(.easeOut(duration: 0.25)) { showDownloads = true } }
-                ) { menuRows }
-                .frame(height: chrome.visible ? Self.chromeHeight : 0, alignment: .bottom)
-                .opacity(chrome.visible ? 1 : 0)
-                .clipped()
+                // Fixed: the header never slides away.
+                if selection == .videos {
+                    InnerPageHeader(title: "Internal Storage") { select(.home) }
+                } else {
+                    ShellBar(
+                        inBrowser: selection == .web,
+                        ground: deepChrome,
+                        onHome: { select(.home) },
+                        onDownloads: { withAnimation(.easeOut(duration: 0.25)) { showDownloads = true } }
+                    )
+                }
 
                 content
             }
@@ -286,16 +275,6 @@ struct RootTabView: View {
                 .allowsHitTesting(showServers)
                 .accessibilityHidden(!showServers)
                 .zIndex(2.2)
-            if showSwitcher {
-                ShellSwitcher(
-                    current: selection,
-                    onSelect: select,
-                    onDismiss: {
-                        withAnimation(PanelMetrics.motion) { showSwitcher = false }
-                    }
-                )
-                .zIndex(2.5)
-            }
             if showClearData {
                 ClearDataDialog(isPresented: $showClearData)
                     .zIndex(4)
@@ -317,66 +296,10 @@ struct RootTabView: View {
     /// The tone behind the header and the tab strip: the selected
     /// destination's, violet while the browser is private.
     private var deepChrome: Color {
-        selection.chromeDeep(privateBrowsing: session.privateMode)
-    }
-
-    /// Header plus strip. Collapsed as one height, so the strip slides out
-    /// under the header rather than the two of them racing.
-    private static var chromeHeight: CGFloat {
-        ShellHeader<EmptyView>.height
-    }
-
-
-    /// Everything that is not a place.
-    ///
-    /// No Cast row: the control for it is in the same header, four centimetres
-    /// away, and a menu that repeats what the bar already offers teaches people
-    /// the bar is not to be trusted.
-    ///
-    /// No Library either. It was here for a moment, on the argument that a
-    /// menu works from every tab — but what you have saved and what you have
-    /// watched are things you go looking for, and looking for something is
-    /// what Home is for. They are tiles at the bottom of it, beside Clear
-    /// Data.
-    ///
-    /// Settings and Report a problem are here and *only* here, for the
-    /// mirror-image reason: they are wanted from whichever screen you are on
-    /// when something goes wrong, and a tile repeating a menu row teaches
-    /// people the menu is not worth opening.
-    @ViewBuilder
-    private var menuRows: some View {
-        Button {
-            settingsDeepLink = nil
-            showSettings = true
-        } label: { Label("Settings", systemImage: "gearshape") }
-
-        Divider()
-
-        Button { showFAQ = true } label: {
-            Label("Help", systemImage: "questionmark.circle")
+        if session.privateMode, selection == .home || selection == .web {
+            return ShellMetrics.privateGround
         }
-
-        Button { showReport = true } label: {
-            Label("Report a problem", systemImage: "exclamationmark.bubble")
-        }
-
-        // Only once there is a listing to open. A Rate row that goes nowhere is
-        // worse than no Rate row.
-        if VersionStore.storeLinkReady {
-            Button {
-                UIApplication.shared.open(VersionStore.storeURL)
-            } label: { Label("Rate Panura", systemImage: "star") }
-        }
-
-        ShareLink(
-            item: VersionStore.storeLinkReady ? VersionStore.storeURL : URL(string: "https://panura.app")!,
-            message: Text("Panura — browse, play & cast web videos.")
-        ) { Label("Share Panura", systemImage: "square.and.arrow.up") }
-
-        Button {
-            settingsDeepLink = .about
-            showSettings = true
-        } label: { Label("About", systemImage: "info.circle") }
+        return AppChrome.bar
     }
 
     private var content: some View {
@@ -508,7 +431,17 @@ struct RootTabView: View {
             layer(.home) {
                 HomeView(
                     onOpenBrowser: openInBrowser,
-                    onOpenSection: select
+                    onOpenSection: select,
+                    onSettings: {
+                        settingsDeepLink = nil
+                        showSettings = true
+                    },
+                    onAbout: {
+                        settingsDeepLink = .about
+                        showSettings = true
+                    },
+                    onHelp: { showFAQ = true },
+                    onReport: { showReport = true }
                 )
             }
             layer(.web) {

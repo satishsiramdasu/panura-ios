@@ -35,16 +35,10 @@ struct DownloadsPage: View {
                 if store.entries.isEmpty { empty } else { content }
             }
             .background(PanuraTheme.background)
-            .navigationTitle("Downloads")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    PageMark()
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    SheetCloseButton(action: onClose)
-                }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                InnerPageHeader(title: "Downloads", onClose: onClose)
             }
+            .navigationBarHidden(true)
         }
         .alert("This link has expired", isPresented: Binding(
             get: { expired != nil }, set: { if !$0 { expired = nil } }
