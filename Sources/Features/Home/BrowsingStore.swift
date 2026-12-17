@@ -152,6 +152,10 @@ struct ResumeEntry: Codable, Identifiable, Hashable {
 
     var isExpired: Bool { expired == true }
 
+    /// When it was watched to its ending (see `FinishRule`). A finished entry
+    /// leaves Continue Watching but keeps its position for a while.
+    var finishedAt: Date?
+
     /// Where to send someone whose link has died.
     ///
     /// The Referer is the page the stream was found on - the browser sends it
@@ -379,6 +383,28 @@ final class BrowsingStore: ObservableObject {
         history = Self.load(historyKey) ?? []
         watchLater = Self.load(watchLaterKey) ?? []
         resumes = Self.load(resumeKey) ?? []
+        // Once: entries from before `finishedAt` that already sit in their
+        // ending were left at the credits.
+        let finishKey = "home_resume_finish_rule"
+        if !UserDefaults.standard.bool(forKey: finishKey) {
+            resumes = resumes.map { entry in
+                var copy = entry
+                if entry.duration > 0,
+                   entry.position >= FinishRule.zoneStart(entry.duration, creditsStart: nil) {
+                    copy.finishedAt = entry.updated
+                }
+                return copy
+            }
+            Self.save(resumes, resumeKey)
+            UserDefaults.standard.set(true, forKey: finishKey)
+        }
+        // Finished entries are kept two weeks, in case the guess was wrong.
+        let finishedCutoff = Date().addingTimeInterval(-14 * 24 * 60 * 60)
+        for entry in resumes where entry.finishedAt != nil && entry.updated < finishedCutoff {
+            ResumeThumbnails.remove(entry.thumbnailPath)
+            ResumePosition.forget(entry.url)
+        }
+        resumes.removeAll { $0.finishedAt != nil && $0.updated < finishedCutoff }
         watchedLog = Self.load(watchedKey) ?? []
         watchedIndex = Set(watchedLog.map(\.url))
         hostVisits = Self.load(hostVisitsKey) ?? Self.seedHostVisits(from: history)
@@ -454,7 +480,7 @@ final class BrowsingStore: ObservableObject {
     /// works - but it is not what someone scanning this row is looking for, and
     /// leaving them interleaved by date puts dead cards in front of live ones.
     var continueWatching: [ResumeEntry] {
-        resumes.sorted {
+        resumes.filter { $0.finishedAt == nil }.sorted {
             if $0.isExpired != $1.isExpired { return !$0.isExpired }
             return $0.updated > $1.updated
         }
@@ -726,6 +752,14 @@ final class BrowsingStore: ObservableObject {
         persistResumes()
     }
 
+    private var finishTracker = FinishTracker()
+
+    /// The stream's chapters, once the player has read them: a credits chapter
+    /// is the best answer to where the ending starts.
+    func setChapters(_ chapters: [HLSExtras.Chapter], url: URL) {
+        finishTracker.setChapters(chapters.map { ($0.start, $0.title) }, for: url.absoluteString)
+    }
+
     /// Position update from the player. A finished item drops off the row
     /// instead of sitting there at 100%.
     ///
@@ -743,8 +777,10 @@ final class BrowsingStore: ObservableObject {
         // absence of a duration as "finished".
         guard duration > 0 else { return }
 
-        // Watched to the end — drop it, and remember that it got there.
-        if position >= duration - 15 {
+        let finished = finishTracker.sample(key: key, position: position, duration: duration)
+
+        // Ran to the very end — drop it, and remember that it got there.
+        if position >= duration - FinishRule.endSlack {
             let completed = resumes[i]
             ResumeThumbnails.remove(completed.thumbnailPath)
             resumes.remove(at: i)
@@ -762,6 +798,17 @@ final class BrowsingStore: ObservableObject {
         resumes[i].position = position
         resumes[i].duration = duration
         resumes[i].updated = Date()
+        switch finished {
+        case true?:
+            if resumes[i].finishedAt == nil {
+                resumes[i].finishedAt = Date()
+                markWatched(resumes[i])
+            }
+        case false?:
+            resumes[i].finishedAt = nil
+        case nil:
+            break
+        }
         persistResumes()
     }
 
@@ -970,7 +1017,11 @@ final class BrowsingStore: ObservableObject {
 
     private func trimResumes() {
         guard resumes.count > resumeLimit else { return }
-        let kept = Array(resumes.sorted { $0.updated > $1.updated }.prefix(resumeLimit))
+        // Finished entries give up their slot before anything still being watched.
+        let kept = Array(resumes.sorted {
+            if ($0.finishedAt == nil) != ($1.finishedAt == nil) { return $0.finishedAt == nil }
+            return $0.updated > $1.updated
+        }.prefix(resumeLimit))
         // Drop the frames of everything that fell off, or Caches grows forever.
         let keptURLs = Set(kept.map(\.url))
         for entry in resumes where !keptURLs.contains(entry.url) {

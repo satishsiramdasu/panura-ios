@@ -222,6 +222,9 @@ struct PlayerView<Model: PlayerEngine>: View {
         .persistentSystemOverlays(.hidden)
         // Chapters and sprite sheets, if the stream has them. Keyed on the URL
         // so a next-in-playlist reloads them and a redraw does not.
+        .onReceive(extras.$chapters) { chapters in
+            BrowsingStore.shared.setChapters(chapters, url: item.url)
+        }
         .task(id: item.url) {
             await extras.load(item)
             await extras.prefetchPreviews()
