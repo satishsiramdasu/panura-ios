@@ -141,9 +141,6 @@ struct RootTabView: View {
         // itself, so it hands the item to the session and closes, and this is
         // where the video actually starts. See
         // `PlaybackSession.playWhenDismissed`.
-        .sheet(isPresented: $showStream, onDismiss: { playback.flushPending() }) {
-            StreamView()
-        }
         .sheet(item: $library, onDismiss: { playback.flushPending() }) { tab in
             LibrarySheet(tab: tab) { address in
                 library = nil
@@ -211,6 +208,17 @@ struct RootTabView: View {
     /// which is why the mark, the cast control and the menu moved up here and
     /// stopped being repeated on four screens.
     private var shell: some View {
+        // The banner is a row under the app rather than a `safeAreaInset` on it:
+        // an inset does not reach inside a `NavigationStack`, so Home scrolled
+        // its last rows under the ad and could not bring them out.
+        VStack(spacing: 0) {
+            pages
+            BannerStrip()
+        }
+        .background(PanuraTheme.background)
+    }
+
+    private var pages: some View {
         ZStack {
             VStack(spacing: 0) {
                 // Fixed: the header never slides away.
@@ -275,6 +283,13 @@ struct RootTabView: View {
                 .allowsHitTesting(showServers)
                 .accessibilityHidden(!showServers)
                 .zIndex(2.2)
+            // Direct Links: a page like the other sources, not a sheet.
+            if showStream {
+                StreamView(onClose: { withAnimation(.easeOut(duration: 0.25)) { showStream = false } })
+                    .environment(\.screenChrome, AppChrome.bar)
+                    .transition(.move(edge: .bottom))
+                    .zIndex(2.2)
+            }
             if showClearData {
                 ClearDataDialog(isPresented: $showClearData)
                     .zIndex(4)
@@ -285,12 +300,6 @@ struct RootTabView: View {
                 .zIndex(3)
         }
         .animation(.easeOut(duration: 0.25), value: showCastControls)
-        // The app's bottom edge, outermost on purpose: `safeAreaInset`
-        // composes, so this sits lowest and every inset applied inside a
-        // screen — the browser's found-video bar, the cast bar — stacks above
-        // it without either of them knowing. They get pushed up by it; it is
-        // never covered. See `BannerStrip`.
-        .safeAreaInset(edge: .bottom, spacing: 0) { BannerStrip() }
     }
 
     /// The tone behind the header and the tab strip: the selected
@@ -496,7 +505,7 @@ struct RootTabView: View {
             // to, without having to know which destination it is.
             .environment(
                 \.screenChrome,
-                destination.chrome(privateBrowsing: session.privateMode)
+                destination == .web ? destination.chrome(privateBrowsing: session.privateMode) : AppChrome.bar
             )
             .opacity(active ? 1 : 0)
             // A hidden layer must not eat taps meant for the visible one, and an
@@ -517,6 +526,9 @@ struct RootTabView: View {
         session.showBar()
         // A section picked from anywhere closes the Downloads page over it.
         if showDownloads { withAnimation(.easeInOut(duration: 0.2)) { showDownloads = false } }
+        if showStream, destination != .stream {
+            withAnimation(.easeInOut(duration: 0.2)) { showStream = false }
+        }
         if showServers, destination != .ftp {
             withAnimation(.easeInOut(duration: 0.2)) { showServers = false }
         }
@@ -533,7 +545,7 @@ struct RootTabView: View {
             library = .later
             return
         case .stream:
-            showStream = true
+            withAnimation(.easeOut(duration: 0.25)) { showStream = true }
             return
         default:
             break

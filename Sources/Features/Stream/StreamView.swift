@@ -6,7 +6,7 @@ import SwiftUI
 /// URL turns out to be an M3U playlist rather than one stream.
 struct StreamView: View {
     @StateObject private var model = StreamModel()
-    @Environment(\.dismiss) private var dismiss
+    var onClose: () -> Void = {}
     @State private var urlText = ""
     @State private var referer = ""
     @State private var userAgent = ""
@@ -17,25 +17,17 @@ struct StreamView: View {
     @State private var group: String?
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            InnerPageHeader(
+                title: model.playlist == nil ? "Direct Links" : "Playlist",
+                onClose: onClose
+            )
             Group {
                 if model.playlist != nil { playlistView } else { entryView }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(PanuraTheme.background)
-            // A sheet's own header rather than the app's. `PanuraHeader` puts
-            // the Panura mark at the top left, which is the right thing on a
-            // tab — it says which app you are in — and the wrong thing on a
-            // sheet, where the app is already on screen behind it and the one
-            // control that was missing is the way out.
-            .navigationTitle(model.playlist == nil ? "Direct Links" : "Playlist")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    SheetCloseButton { dismiss() }
-                }
-            }
         }
+        .background(PanuraTheme.background)
     }
 
     // MARK: entry
@@ -422,14 +414,10 @@ struct StreamView: View {
             }
             model.isLoading = false
             model.remember(trimmed)
-            // Hand over and close. This screen is a sheet, and the player is a
-            // cover on the root view that cannot appear while a sheet from the
-            // same view is up — see `PlaybackSession.playWhenDismissed`.
-            PlaybackSession.shared.playWhenDismissed(
+            PlaybackSession.shared.play(
                 MediaItem(title: url.lastPathComponent, url: url, headers: headers),
                 playlist: channelPlaylist()
             )
-            dismiss()
         }
     }
 
@@ -441,11 +429,10 @@ struct StreamView: View {
     /// address is in the recents, so the list is one tap from coming back.
     private func playChannel(_ channel: M3UChannel, at index: Int) {
         playIndex = index
-        PlaybackSession.shared.playWhenDismissed(
+        PlaybackSession.shared.play(
             MediaItem(title: channel.name, url: channel.url, headers: headers),
             playlist: channelPlaylist()
         )
-        dismiss()
     }
 
     /// Next/previous walks the channel list as filtered on screen, so the order

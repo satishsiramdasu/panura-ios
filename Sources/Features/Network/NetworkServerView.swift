@@ -17,26 +17,9 @@ struct NetworkServerView: View {
         listing
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(PanuraTheme.background)
-            .safeAreaInset(edge: .top, spacing: 0) { bar }
     }
 
-    // MARK: bar
-
-    private var bar: some View {
-        HStack(spacing: 10) {
-            if browser.levels.count > 1 {
-                button("chevron.left", label: "Up a folder") { browser.up() }
-            }
-
-            Text(browser.levels.last?.name ?? "Servers")
-                .font(.headline)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 52)
-        .background(chrome)
-    }
+    // MARK: controls
 
     private func button(_ glyph: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -55,7 +38,14 @@ struct NetworkServerView: View {
     @ViewBuilder
     private var listing: some View {
         VStack(spacing: 0) {
-            crumbs
+            // At the top folder the breadcrumb would only repeat the header.
+            if browser.levels.count > 1 {
+                HStack(spacing: 0) {
+                    button("chevron.left", label: "Up a folder") { browser.up() }
+                    crumbs
+                }
+                .padding(.leading, 8)
+            }
             if browser.isLoading {
                 VStack(spacing: 8) {
                     ProgressView()

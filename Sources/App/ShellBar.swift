@@ -193,21 +193,41 @@ struct ShellBar: View {
 struct InnerPageHeader: View {
     let title: String
     let onClose: () -> Void
-    @Environment(\.screenChrome) private var chrome
 
+    /// The same padding, spacing and 42-point slots as `ShellBar`, with Close
+    /// where Downloads is, so the mark and the TV button never move.
     var body: some View {
-        HStack(spacing: 10) {
-            PageMark()
+        HStack(spacing: 4) {
+            Button(action: onClose) {
+                Image("AppLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 30, height: 30)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Home")
+
             Text(title)
                 .font(.headline)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+
             CastToolbarButton()
-                .frame(width: 40, height: 44)
-            SheetCloseButton(action: onClose)
+                .frame(width: 42, height: 44)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(PanuraTheme.onSurface)
+                    .frame(width: 42, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close")
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 6)
         .frame(height: ShellMetrics.height)
-        .background(chrome)
+        .background(AppChrome.bar)
     }
 }

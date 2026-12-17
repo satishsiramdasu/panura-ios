@@ -68,21 +68,13 @@ struct IPTVView: View {
 
     private var bar: some View {
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(store.open?.displayName ?? "Playlist")
-                    .font(.headline)
-                    .lineLimit(1)
-                // On the subtitle rather than on the channel count: an
-                // Xtream account opened straight onto Films has films to
-                // report and no channels yet, and the line should say so.
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // The source's name is the page header's; this row is what it
+            // holds, and Refresh.
+            Text(subtitle)
+                .font(.caption)
+                .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             // The layout toggle is in the filter row now, beside the
             // search: a glyph and a labelled button side by side read as two
@@ -96,7 +88,7 @@ struct IPTVView: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 52)
+        .frame(height: 44)
         .background(chrome)
     }
 

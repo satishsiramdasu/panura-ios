@@ -172,27 +172,7 @@ struct AddSourceSheet: View {
                             .font(.footnote)
                             .foregroundStyle(PanuraTheme.onSurfaceVariant)
                     }
-                    Button { scanner.scan() } label: {
-                        HStack(spacing: 10) {
-                            if scanner.scanning {
-                                ProgressView()
-                                Text("Scanning")
-                            } else {
-                                Text(scanner.hasScanned ? "Scan again" : "Scan for drives and servers")
-                            }
-                        }
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(PanuraTheme.onAccent)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(
-                            PanuraTheme.accent.opacity(scanner.scanning ? 0.5 : 1),
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(scanner.scanning)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
+                    scanRow
                 }
 
                 Section {
@@ -225,6 +205,39 @@ struct AddSourceSheet: View {
             // Scanned once before: look again by itself, so the list is current.
             if scanner.hasScanned { scanner.scan() }
         }
+    }
+
+    /// The same row as everything else in the sheet, with the action's name in
+    /// the accent.
+    private var scanRow: some View {
+        Button { scanner.scan() } label: {
+            HStack(spacing: 12) {
+                Group {
+                    if scanner.scanning {
+                        ProgressView()
+                    } else {
+                        Image(systemName: scanner.hasScanned ? "arrow.clockwise" : "magnifyingglass")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(PanuraTheme.accent)
+                    }
+                }
+                .frame(width: 38, height: 38)
+                .background(PanuraTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(scanner.scanning ? "Scanning\u{2026}"
+                         : scanner.hasScanned ? "Scan again" : "Scan for drives and servers")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(PanuraTheme.accent)
+                    Text("Looks for shared drives on this Wi-Fi")
+                        .font(.caption)
+                        .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(scanner.scanning)
     }
 
     private func add(_ scheme: NetworkServer.Scheme, host: String = "") {
