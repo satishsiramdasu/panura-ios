@@ -21,7 +21,7 @@ struct SubtitlePreferencesView: View {
 
     /// Families that ship with iOS, so a name here always resolves. Written the
     /// way libVLC wants them — the family name, not the PostScript name.
-    private static let fonts: [(String, String)] = [
+    static let fonts: [(String, String)] = [
         ("Default", ""),
         ("Helvetica", "Helvetica"),
         ("Avenir Next", "Avenir Next"),
@@ -33,7 +33,7 @@ struct SubtitlePreferencesView: View {
     /// The encodings that actually come up. Auto handles UTF-8 and guesses the
     /// rest, which is why a Windows-1256 Arabic .srt arrives as mojibake until
     /// it is named here.
-    private static let encodings: [(String, String)] = [
+    static let encodings: [(String, String)] = [
         ("Auto", ""),
         ("Unicode (UTF-8)", "UTF-8"),
         ("Western (Windows-1252)", "Windows-1252"),

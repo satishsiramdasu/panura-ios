@@ -984,6 +984,11 @@ struct LocalVideosView: View {
             guard i >= 0, i < items.count,
                   let url = await model.resolveURL(for: items[i]) else { return nil }
             return MediaItem(title: items[i].title, url: url, isLocal: true)
+        } row: { i in
+            guard i >= 0, i < items.count else { return PlayerPlaylist.Row(title: "") }
+            return PlayerPlaylist.Row(
+                title: items[i].title, duration: items[i].durationLabel, image: items[i].thumbnail
+            )
         }
     }
 

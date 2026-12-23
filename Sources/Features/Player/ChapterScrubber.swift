@@ -19,6 +19,9 @@ struct ChapterScrubber: View {
     /// Chapter starts as fractions of the whole. Zero and one are implied, so
     /// an empty list is a bar with no cuts in it.
     let cuts: [Double]
+    /// How far the stream has been fetched, 0...1. Drawn between the track and
+    /// the played part.
+    var buffered: Double = 0
     /// Whether a finger is on it. The bar thickens while there is.
     let active: Bool
     let onScrub: (Double) -> Void
@@ -79,17 +82,22 @@ struct ChapterScrubber: View {
                     .frame(width: segment.width, height: barHeight)
                     .overlay(alignment: .leading) {
                         Capsule()
+                            .fill(Color.white.opacity(0.45))
+                            .frame(width: segment.width * filled(segment, to: buffered))
+                    }
+                    .overlay(alignment: .leading) {
+                        Capsule()
                             .fill(PanuraTheme.accent)
-                            .frame(width: segment.width * filled(segment))
+                            .frame(width: segment.width * filled(segment, to: fraction))
                     }
             }
         }
     }
 
-    /// How much of one piece is behind the thumb.
-    private func filled(_ segment: Track.Segment) -> CGFloat {
+    /// How much of one piece lies before `value`.
+    private func filled(_ segment: Track.Segment, to value: Double) -> CGFloat {
         let span = max(0.0001, segment.end - segment.start)
-        return CGFloat(min(1, max(0, (clamp(fraction) - segment.start) / span)))
+        return CGFloat(min(1, max(0, (clamp(value) - segment.start) / span)))
     }
 
     private func clamp(_ value: Double) -> Double { min(1, max(0, value)) }

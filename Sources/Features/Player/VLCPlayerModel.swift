@@ -39,6 +39,10 @@ final class VLCPlayerModel: NSObject, ObservableObject {
     /// Audio gain in percent (100 = normal, up to 200 = boost). NOT persisted —
     /// a fresh player always starts at 100, so it resets when the player closes.
     @Published var audioBoost: Int = 100
+    /// Not persisted either, for the same reason.
+    @Published private(set) var equalizer = PlayerEqualizer()
+    /// Held here because its bands only point back at it weakly.
+    private var vlcEqualizer: VLCAudioEqualizer?
 
     /// Seconds left on the sleep timer, nil when none is set. Android has the
     /// same control, and it is the one player feature that is only ever wanted
@@ -125,7 +129,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
     /// User setting — when off, playback pauses as soon as the app leaves the
     /// foreground (screen lock, home). When on, audio keeps going.
     private var backgroundPlayEnabled: Bool {
-        UserDefaults.standard.bool(forKey: "background_play")
+        UserDefaults.standard.bool(forKey: "background_play") || PlaybackSession.shared.inBackground
     }
 
     /// Resume-from-last-position. Default on; stored as an inverted flag so the
@@ -516,10 +520,8 @@ final class VLCPlayerModel: NSObject, ObservableObject {
 
     // MARK: aspect / zoom
 
-    func cycleAspect() {
-        let all = AspectMode.allCases
-        let i = all.firstIndex(of: aspect) ?? 0
-        aspect = all[(i + 1) % all.count]
+    func setAspect(_ mode: AspectMode) {
+        aspect = mode
         applyAspect()
         // The view has not changed size, so no layout pass will report one —
         // but the picture inside it just did.
@@ -544,6 +546,11 @@ final class VLCPlayerModel: NSObject, ObservableObject {
             let h = max(1, Int(size.height.rounded()))
             player.videoFitMode = .smaller
             player.videoAspectRatio = "\(w):\(h)"
+        case .original:
+            // One video pixel to one screen pixel: libVLC's own zoom of 1.
+            player.videoAspectRatio = nil
+            player.videoFitMode = .none
+            player.scaleFactor = 1
         }
     }
 
@@ -647,6 +654,66 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         let audio: VLCAudio? = player.audio
         audio?.volume = Int32(audioBoost)
     }
+    // MARK: equalizer
+
+    /// Android's five bands spread over libVLC's ten.
+    func setEqualizer(_ value: PlayerEqualizer) {
+        equalizer = value
+        guard value.enabled else {
+            player.equalizer = nil
+            vlcEqualizer = nil
+            return
+        }
+        let live = vlcEqualizer ?? VLCAudioEqualizer()
+        live.preAmplification = 0
+        for band in live.bands {
+            band.amplification = Float(value.gain(at: Double(band.frequency)))
+        }
+        // Attached once: after that a band's new level is heard as it is set.
+        if vlcEqualizer == nil {
+            vlcEqualizer = live
+            player.equalizer = live
+        }
+    }
+
+    // MARK: screenshot and frame stepping
+
+    func stepFrame(forward: Bool) {
+        wantsPlayback = false
+        if forward { player.gotoNextFrame() } else { player.gotoPreviousFrame() }
+    }
+
+    /// libVLC writes a file and says nothing when it is done, so the file is
+    /// waited for, and taken once it has stopped growing.
+    func captureFrame() async -> UIImage? {
+        // Without a picture this call does not fail, it throws an Objective-C
+        // exception, and that ends the app.
+        guard player.hasVideoOut else { return nil }
+        let path = NSTemporaryDirectory() + "frame-" + UUID().uuidString + ".png"
+        player.saveVideoSnapshot(at: path, withWidth: 0, andHeight: 0)
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        var lastSize = 0
+        for _ in 0..<40 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+            let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
+            if size > 0, size == lastSize, let data = FileManager.default.contents(atPath: path) {
+                return UIImage(data: data)
+            }
+            lastSize = size
+        }
+        return nil
+    }
+
+    // MARK: added subtitles
+
+    /// Kept on the item too, so a reopen — a new quality, a new text style —
+    /// brings the file back with it.
+    func addSubtitle(file: URL) {
+        item?.subtitles.append(SubtitleTrack(url: file, label: file.lastPathComponent, language: ""))
+        _ = player.addPlaybackSlave(file, type: .subtitle, enforce: true)
+    }
+
     private func reapplyAudioBoost() {
         guard audioBoost != 100 else { return }
         let audio: VLCAudio? = player.audio
@@ -970,9 +1037,9 @@ final class VLCPlayerModel: NSObject, ObservableObject {
     /// a title card or black, and by 15s the item has also earned its place on
     /// Home, so the two thresholds are the same one.
     private func captureThumbnailIfNeeded() {
-        guard !thumbnailCaptured, let item, player.isPlaying else { return }
-        // No guard against audio-only media: libVLC simply writes no file, and
-        // the existence check below is already the arbiter.
+        // `hasVideoOut` because a snapshot with no picture to take — audio only,
+        // or playing on in the background — is an exception, not an empty file.
+        guard !thumbnailCaptured, let item, player.isPlaying, player.hasVideoOut else { return }
         guard elapsedSeconds > 15 else { return }
         thumbnailCaptured = true
 
@@ -1178,11 +1245,19 @@ extension VLCPlayerModel: PlayerEngine {
 
     var supportsAudioDelay: Bool { true }
     var supportsAudioBoost: Bool { true }
+    var supportsAudioOff: Bool { true }
+    var supportsEqualizer: Bool { true }
     var supportsSubtitleDelay: Bool { true }
     /// VLCKit 4 floats its own sample-buffer layer; available once the video
     /// output has handed over its controller.
     var supportsPictureInPicture: Bool { pipAvailable }
     var supportsAirPlay: Bool { false }
+    func seekExact(seconds: Double) {
+        let total = totalSeconds
+        guard total > 0 else { return }
+        seek(to: Float(seconds / total))
+    }
+
     /// libVLC renders every subtitle into the picture itself.
     var overlaySubtitle: String? { nil }
 
@@ -1206,12 +1281,14 @@ extension VLCPlayerModel: PlayerEngine {
     private func videoAreaChanged(_ area: CGSize) {
         guard area.height > 1 else { return }
         videoAreaSize = area
-        // Only Fit letterboxes; Fill and Stretch give the picture the whole
+        // Fit letterboxes and 100% can; Crop and Stretch give the picture the whole
         // view, so its height is the view's.
         var height = area.height
         let source = player.videoSize
         if aspect == .fit, source.width > 0, source.height > 0 {
             height = min(area.height, area.width * source.height / source.width)
+        } else if aspect == .original, source.height > 0 {
+            height = min(area.height, source.height / UIScreen.main.scale)
         }
         guard height > 1, abs(height - videoHeightPoints) > 1 else { return }
         videoHeightPoints = height

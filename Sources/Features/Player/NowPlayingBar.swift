@@ -103,3 +103,30 @@ struct NowPlayingBar: View {
         }
     }
 }
+
+/// The same strip for a video playing on as sound, after "Play in Background".
+/// Tapping it brings the picture back.
+struct BackgroundPlayingBar<Model: PlayerEngine>: View {
+    @ObservedObject var model: Model
+    var bottomInset: CGFloat = 0
+
+    var body: some View {
+        NowPlayingBar(
+            icon: "headphones",
+            title: model.displayTitle,
+            where_: "Playing in background",
+            timeLeft: timeLeft,
+            isPlaying: model.isPlaying,
+            onTap: { PlaybackSession.shared.restore() },
+            onPlayPause: { model.togglePlay() },
+            onStop: { PlaybackSession.shared.stop() },
+            bottomInset: bottomInset
+        )
+    }
+
+    private var timeLeft: String {
+        let left = model.totalSeconds - model.elapsedSeconds
+        guard model.totalSeconds > 0, left > 0 else { return "" }
+        return PlayerClock.format(left) + " left"
+    }
+}

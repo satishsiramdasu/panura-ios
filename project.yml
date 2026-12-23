@@ -141,6 +141,10 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true # extraction/browser hits arbitrary http hosts
         NSPhotoLibraryUsageDescription: Panura needs access to your videos to play and cast them.
+        # The player's Screenshot button. Adding is asked for on its own, so
+        # saving a frame never needs the whole library; without this string iOS
+        # ends the app at the first save.
+        NSPhotoLibraryAddUsageDescription: Panura saves the screenshots you take of a video to your photos.
         # The browser's, not the app's. A web page can ask for the camera two
         # ways — an upload field with `capture`, which WebKit answers with the
         # system camera, and `getUserMedia` — and iOS kills the process the

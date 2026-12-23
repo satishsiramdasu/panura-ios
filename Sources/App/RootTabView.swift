@@ -323,6 +323,12 @@ struct RootTabView: View {
             // pause, close and restore on the window itself, closer to hand
             // than a strip at the bottom. Casting is the opposite. Nothing on
             // the phone shows it at all, which is what earns a permanent strip.
+            // The player's "Play in Background": sound with no picture anywhere,
+            // so nothing else on the phone says it is running or stops it.
+            if playback.inBackground {
+                backgroundBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if isCasting {
                 castBar
                     // Replace what is on the TV, or line this up behind it —
@@ -374,6 +380,18 @@ struct RootTabView: View {
     /// banner under it, the banner is the edge, and the extra ground was a gap
     /// that sat the row off-centre in its own strip.
     private var castBarInset: CGFloat { AdPolicy.allowsBanner ? 0 : AppChrome.bottomInset }
+
+    @ViewBuilder
+    private var backgroundBar: some View {
+        // The television's bar goes underneath when there is one, and is then
+        // the one that has to clear the bottom of the screen.
+        let inset = isCasting ? 0 : castBarInset
+        if let engine = playback.apple {
+            BackgroundPlayingBar(model: engine, bottomInset: inset)
+        } else if let engine = playback.vlc {
+            BackgroundPlayingBar(model: engine, bottomInset: inset)
+        }
+    }
 
     /// Stop on the bar is as deliberate as Stop on the cast page, so it owes
     /// the same exit ad. The page shows it on its way out; nothing is going
@@ -587,7 +605,7 @@ private struct ScreenshotPlayerPresenter: ViewModifier {
             // presents, and the session owns that one.
             .task {
                 guard ScreenshotMode.wantsPlayer, let item = ScreenshotMode.demoItem else { return }
-                PlaybackSession.shared.play(item)
+                PlaybackSession.shared.play(item, playlist: ScreenshotMode.demoPlaylist)
             }
     }
 }

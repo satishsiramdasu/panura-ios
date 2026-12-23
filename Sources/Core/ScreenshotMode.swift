@@ -38,7 +38,34 @@ enum ScreenshotMode {
     }
 
     /// The player opens by itself on this launch, over the bundled clip.
-    static var wantsPlayer: Bool { isActive && screen == "player" }
+    static var wantsPlayer: Bool { isActive && screen.hasPrefix("player") }
+
+    /// Player shots that are for checking the controls rather than for the
+    /// store: "player-portrait", "player-landscape-speed". The last word may
+    /// name a panel, which is then open from the start.
+    private static var playerOptions: [String] {
+        guard wantsPlayer else { return [] }
+        return screen.split(separator: "-").dropFirst().map(String.init)
+    }
+
+    static var playerPanel: PlayerPanelKind? {
+        playerOptions.last.flatMap(PlayerPanelKind.init(rawValue:))
+    }
+
+    /// Keeps the player upright, where a wide clip would otherwise turn it.
+    static var holdsPortrait: Bool { playerOptions.contains("portrait") }
+
+    /// Three times the one clip, so the playlist button has a list to open. Not
+    /// on the store's own shot, which is of a single video.
+    static var demoPlaylist: PlayerPlaylist? {
+        guard !playerOptions.isEmpty, let item = demoItem else { return nil }
+        let titles = ["Coastline drive", "Rooftop timelapse", "Harbour at night"]
+        return PlayerPlaylist(count: titles.count, startIndex: 0) { _ in
+            item
+        } row: { i in
+            PlayerPlaylist.Row(title: titles[i], duration: "0:14")
+        }
+    }
 
     /// The clip the player shot is taken over, bundled by the post-build script
     /// in project.yml. Nil in any build the screenshot workflow did not render

@@ -78,6 +78,8 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     @Published var currentQualityId: String = PlayerQuality.auto.id
     @Published var videoIsPortrait: Bool?
     @Published private(set) var isPictureInPictureActive = false
+    /// See `pictureScale` in `updatePictureScale`.
+    @Published private(set) var pictureScale: CGFloat = 1
 
     /// The sidecar subtitle to draw now, or nil.
     @Published private(set) var overlaySubtitle: String?
@@ -126,6 +128,8 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     static let sidecarBase = 1000
     private var sidecarTimeline: SubtitleTimeline?
     private var sidecarTask: Task<Void, Never>?
+    /// The text encoding the sidecar was read with; a new choice reads it again.
+    private var sidecarEncoding = ""
     private var subtitleObserver: Any?
     /// Paused on purpose — the button, a remote, the sleep timer. Anything else
     /// that stops playback (an audio interruption, a web page grabbing the
@@ -148,7 +152,7 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     private var remoteTargets: [(command: MPRemoteCommand, token: Any)] = []
 
     private var backgroundPlayEnabled: Bool {
-        UserDefaults.standard.bool(forKey: "background_play")
+        UserDefaults.standard.bool(forKey: "background_play") || PlaybackSession.shared.inBackground
     }
 
     private var resumeEnabled: Bool {
@@ -576,6 +580,56 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         )
     }
 
+    /// Exact even in a stream, for the A-B loop and the screenshot card, where
+    /// the frame is the whole point. The wait is the price.
+    func seekExact(seconds: Double) {
+        position = totalSeconds > 0 ? Float(seconds / totalSeconds) : position
+        elapsed = PlayerClock.format(seconds)
+        player.seek(
+            to: CMTime(seconds: max(0, seconds), preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+        )
+    }
+
+    /// AVPlayer plays up to 2× always; beyond it only what the item allows.
+    var maxRate: Float { player.currentItem?.canPlayFastForward == true ? 4 : 2 }
+
+    /// The end of the stretch around the playhead, not of the last one: after a
+    /// jump back, what was fetched further on is not what plays next.
+    var bufferedFraction: Double {
+        guard totalSeconds > 0, let ranges = player.currentItem?.loadedTimeRanges else { return 0 }
+        let now = player.currentTime()
+        for value in ranges {
+            let range = value.timeRangeValue
+            guard range.containsTime(now) else { continue }
+            let end = range.end.seconds
+            return end.isFinite ? min(1, max(0, end / totalSeconds)) : 0
+        }
+        return 0
+    }
+
+    // MARK: live
+
+    var isLive: Bool {
+        guard let current = player.currentItem, current.status == .readyToPlay else { return false }
+        return current.duration.isIndefinite
+    }
+
+    /// Within Android's tolerance of the newest point there is to play. True
+    /// when that is unknown, so a live stream never offers "Go Live" for nothing.
+    var isAtLiveEdge: Bool {
+        guard isLive, let end = player.currentItem?.seekableTimeRanges.last?.timeRangeValue.end.seconds,
+              end.isFinite else { return true }
+        return end - elapsedSeconds <= 23
+    }
+
+    func goLive() {
+        userPaused = false
+        player.seek(to: .positiveInfinity)
+        player.play()
+    }
+
     func setRate(_ r: Float) {
         rate = r
         player.defaultRate = r
@@ -699,6 +753,7 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         sidecarTimeline = nil
         overlaySubtitle = nil
         let encoding = UserDefaults.standard.string(forKey: "subtitle_encoding") ?? ""
+        sidecarEncoding = encoding
         sidecarTask = Task { [weak self] in
             var request = URLRequest(url: track.url)
             request.timeoutInterval = 15
@@ -742,6 +797,19 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
 
     func subtitleStyleChanged() {
         if let current = player.currentItem { applySubtitleStyle(to: current) }
+        let encoding = UserDefaults.standard.string(forKey: "subtitle_encoding") ?? ""
+        if currentSubtitleId >= Self.sidecarBase, encoding != sidecarEncoding {
+            selectSubtitle(currentSubtitleId)
+        }
+    }
+
+    func addSubtitle(file: URL) {
+        guard item != nil else { return }
+        let track = SubtitleTrack(url: file, label: file.lastPathComponent, language: "")
+        item?.subtitles.append(track)
+        let id = Self.sidecarBase + (item?.subtitles.count ?? 1) - 1
+        subtitleTracks.append(PlayerTrack(id: id, name: track.displayName))
+        selectSubtitle(id)
     }
 
     /// The Subtitles settings, as text style rules for subtitles the stream
@@ -753,6 +821,7 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     /// The picture changed size — rotation, or an aspect mode. Subtitles have
     /// to be re-sized against it; `PlayerSubtitleScale` explains why.
     private func videoHeightChanged(_ height: CGFloat) {
+        updatePictureScale()
         guard abs(height - videoHeightPoints) > 1 else { return }
         videoHeightPoints = height
         if let item = player.currentItem { applySubtitleStyle(to: item) }
@@ -793,10 +862,8 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
 
     // MARK: picture
 
-    func cycleAspect() {
-        let all = PlayerAspectMode.allCases
-        let i = all.firstIndex(of: aspect) ?? 0
-        aspect = all[(i + 1) % all.count]
+    func setAspect(_ mode: PlayerAspectMode) {
+        aspect = mode
         applyAspect()
         // Gravity changed without the view changing size, so no layout pass
         // will report it — but the picture inside just resized.
@@ -806,16 +873,34 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     private func applyAspect() {
         guard let layer = videoView?.playerLayer else { return }
         switch aspect {
-        case .fit: layer.videoGravity = .resizeAspect
+        case .fit, .original: layer.videoGravity = .resizeAspect
         case .fill: layer.videoGravity = .resizeAspectFill
         case .stretch: layer.videoGravity = .resize
         }
+        updatePictureScale()
+    }
+
+    /// 100%: one video pixel to one screen pixel.
+    ///
+    /// AVPlayerLayer has no gravity for it, so the picture is fitted and the
+    /// view scales it from there. The fitted size is worked out from the view
+    /// rather than read from `videoRect`, which is still the previous mode's
+    /// for a moment after the gravity changes.
+    private func updatePictureScale() {
+        var scale: CGFloat = 1
+        if aspect == .original, let view = videoView, let size = player.currentItem?.presentationSize,
+           size.width > 0, size.height > 0, view.bounds.width > 0, view.bounds.height > 0 {
+            let fitted = min(view.bounds.width / size.width, view.bounds.height / size.height)
+            scale = 1 / (fitted * UIScreen.main.scale)
+        }
+        if abs(scale - pictureScale) > 0.001 { pictureScale = scale }
     }
 
     /// presentationSize already has the track's rotation applied, so a phone
     /// clip recorded upright reads as portrait — the case VLC needed a metadata
     /// probe for.
     private func detectVideoOrientation(_ size: CGSize) {
+        updatePictureScale()
         guard videoIsPortrait == nil, size.width > 0, size.height > 0 else { return }
         videoIsPortrait = size.height > size.width
     }
@@ -879,6 +964,12 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         // Swiping home mid-video floats it, as every video app on iOS does.
         controller.canStartPictureInPictureAutomaticallyFromInline = true
         pictureInPicture = controller
+    }
+
+    /// Off while the video plays on as audio: whoever chose Play in Background
+    /// did not ask for a floating window the moment they go home.
+    func setFloatsWhenLeavingApp(_ on: Bool) {
+        pictureInPicture?.canStartPictureInPictureAutomaticallyFromInline = on
     }
 
     func togglePictureInPicture() {
@@ -1076,6 +1167,52 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         UserDefaults.standard.removeObject(forKey: Self.resumeKey(item.url))
         BrowsingStore.shared.removeWatching(url: item.url.absoluteString)
         resumeEntryRemoved = true
+    }
+
+    // MARK: screenshot
+
+    func stepFrame(forward: Bool) {
+        guard let current = player.currentItem else { return }
+        pause()
+        if (forward ? current.canStepForward : current.canStepBackward) {
+            current.step(byCount: forward ? 1 : -1)
+        } else {
+            seekExact(seconds: elapsedSeconds + (forward ? 1.0 / 30 : -1.0 / 30))
+        }
+    }
+
+    /// A file is read again at this exact time, which gives the frame upright
+    /// and full size. A playlist cannot be read that way, so its frame comes
+    /// from the decoder: an output is attached, the player is nudged so it draws
+    /// the frame into it, and the output is taken straight off again — see
+    /// `captureThumbnailIfNeeded` for what a lingering one does to HDR.
+    func captureFrame() async -> UIImage? {
+        guard let playerItem = player.currentItem else { return nil }
+        let time = player.currentTime()
+
+        let tracks = (try? await playerItem.asset.loadTracks(withMediaType: .video)) ?? []
+        if !tracks.isEmpty {
+            let generator = AVAssetImageGenerator(asset: playerItem.asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+            if let image = try? await generator.image(at: time).image { return UIImage(cgImage: image) }
+        }
+
+        let output = AVPlayerItemVideoOutput(outputSettings: nil)
+        playerItem.add(output)
+        defer { playerItem.remove(output) }
+        if player.timeControlStatus == .paused {
+            _ = await player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        for _ in 0..<30 {
+            if let buffer = output.copyPixelBuffer(forItemTime: player.currentTime(), itemTimeForDisplay: nil) {
+                let frame = CIImage(cvPixelBuffer: buffer)
+                return CIContext().createCGImage(frame, from: frame.extent).map { UIImage(cgImage: $0) }
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return nil
     }
 
     // MARK: thumbnail

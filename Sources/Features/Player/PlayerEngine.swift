@@ -28,6 +28,18 @@ struct PlayerQuality: Identifiable, Hashable {
 
     static let auto = PlayerQuality(id: "auto", label: "Auto", url: nil)
 
+    /// The panel's row: "1080p · 5.2 Mbps (~1.2 GB)", as Android writes it.
+    func detailLabel(durationSeconds: Double) -> String {
+        let rate = averageBandwidth > 0 ? averageBandwidth : bandwidth
+        var text = label
+        if url != nil, rate > 0 {
+            text += String(format: " · %.1f Mbps", Double(rate) / 1_000_000)
+        }
+        let size = sizeEstimate(durationSeconds: durationSeconds)
+        if !size.isEmpty { text += " (" + size + ")" }
+        return text
+    }
+
     /// Rough download size at this bitrate, matching Android's
     /// `HlsVariant.estimatedSize`: bandwidth is an average, so this is an
     /// approximation and is labelled as one. Empty when either input is
@@ -47,23 +59,78 @@ struct PlayerQuality: Identifiable, Hashable {
     }
 }
 
-enum PlayerAspectMode: String, CaseIterable {
-    case fit, fill, stretch
+/// The four picture modes, in Android's order and by Android's names.
+enum PlayerAspectMode: String, CaseIterable, Identifiable {
+    case fit, stretch, fill, original
+
+    var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .fit: return "Fit"
-        case .fill: return "Fill"
+        case .fit: return "Best fit"
         case .stretch: return "Stretch"
+        case .fill: return "Crop"
+        case .original: return "100%"
         }
     }
 
+    /// A `PlayerIcon` name.
     var icon: String {
         switch self {
-        case .fit: return "rectangle.arrowtriangle.2.inward"
-        case .fill: return "rectangle.arrowtriangle.2.outward"
-        case .stretch: return "arrow.up.left.and.arrow.down.right"
+        case .fit: return "fit_screen"
+        case .stretch: return "aspect_ratio"
+        case .fill: return "crop_landscape"
+        case .original: return "width_wide"
         }
+    }
+
+    var next: PlayerAspectMode {
+        let all = Self.allCases
+        let i = all.firstIndex(of: self) ?? 0
+        return all[(i + 1) % all.count]
+    }
+}
+
+/// Five bands, the layout Android's equalizer has. The engine spreads them over
+/// however many bands it really has — see `gain(at:)`.
+struct PlayerEqualizer: Equatable {
+    struct Preset: Identifiable {
+        let name: String
+        let gains: [Double]
+        var id: String { name }
+    }
+
+    static let frequencies: [Double] = [60, 230, 910, 3_600, 14_000]
+    static let labels = ["60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz"]
+    static let range: ClosedRange<Double> = -15...15
+    static let flat = [0.0, 0, 0, 0, 0]
+
+    /// Android's presets, in dB.
+    static let presets: [Preset] = [
+        Preset(name: "Flat", gains: flat),
+        Preset(name: "Music", gains: [5, 3, 0, 3, 5]),
+        Preset(name: "Speech", gains: [-4, 0, 5, 4, -1]),
+        Preset(name: "Sports", gains: [0, 2, 5, 3, 1]),
+        Preset(name: "Night", gains: [-6, -3, 2, 5, 6]),
+        Preset(name: "Movie", gains: [3, 1, -1, 2, 4]),
+    ]
+
+    var enabled = false
+    var gains: [Double] = PlayerEqualizer.flat
+
+    /// The gain at any frequency: a straight line between the two nearest
+    /// bands on a logarithmic scale, which is how pitch is heard, and level
+    /// past either end.
+    func gain(at frequency: Double) -> Double {
+        let bands = Self.frequencies
+        guard let first = bands.first, let last = bands.last, gains.count == bands.count else { return 0 }
+        if frequency <= first { return gains[0] }
+        if frequency >= last { return gains[gains.count - 1] }
+        for i in 1..<bands.count where frequency <= bands[i] {
+            let along = log(frequency / bands[i - 1]) / log(bands[i] / bands[i - 1])
+            return gains[i - 1] + (gains[i] - gains[i - 1]) * along
+        }
+        return 0
     }
 }
 
@@ -143,6 +210,20 @@ protocol PlayerEngine: ObservableObject {
     var supportsPictureInPicture: Bool { get }
     var supportsAirPlay: Bool { get }
     var isPictureInPictureActive: Bool { get }
+    /// Whether the audio can be switched off as a track.
+    var supportsAudioOff: Bool { get }
+    var supportsEqualizer: Bool { get }
+    /// The fastest rate this engine will play the current video at.
+    var maxRate: Float { get }
+
+    /// How much of the video is already here, 0...1, counted from the playhead.
+    var bufferedFraction: Double { get }
+    var isLive: Bool { get }
+    var isAtLiveEdge: Bool { get }
+    var equalizer: PlayerEqualizer { get }
+    /// An extra scale the view puts on the picture. Only for an engine whose
+    /// surface has no 100% mode of its own.
+    var pictureScale: CGFloat { get }
 
     // Lifecycle
     func makeVideoView() -> UIView
@@ -164,7 +245,7 @@ protocol PlayerEngine: ObservableObject {
     func selectSubtitle(_ id: Int)
     func applyPreferredLanguages()
     func selectQuality(_ q: PlayerQuality)
-    func cycleAspect()
+    func setAspect(_ mode: PlayerAspectMode)
     func adjustSubtitleDelay(_ deltaMs: Int)
     func adjustAudioDelay(_ deltaMs: Int)
     func setAudioBoost(_ percent: Int)
@@ -174,6 +255,32 @@ protocol PlayerEngine: ObservableObject {
     func startSleepTimer(minutes: Int)
     func cancelSleepTimer()
     func togglePictureInPicture()
+    /// Lands on the time itself where the engine can, not the nearest keyframe.
+    func seekExact(seconds: Double)
+    func goLive()
+    func setEqualizer(_ value: PlayerEqualizer)
+    /// A subtitle file the user picked, added to this video and switched on.
+    func addSubtitle(file: URL)
+    /// One frame on (`true`) or back, while paused.
+    func stepFrame(forward: Bool)
+    /// The picture on screen now, at the video's own size. Nil when there is none.
+    func captureFrame() async -> UIImage?
+}
+
+/// What an engine that cannot do these says, so only the one that can has to
+/// mention them.
+extension PlayerEngine {
+    var supportsAudioOff: Bool { false }
+    var supportsEqualizer: Bool { false }
+    var maxRate: Float { 4 }
+    var bufferedFraction: Double { 0 }
+    var isLive: Bool { false }
+    var isAtLiveEdge: Bool { true }
+    var equalizer: PlayerEqualizer { PlayerEqualizer() }
+    var pictureScale: CGFloat { 1 }
+
+    func goLive() {}
+    func setEqualizer(_ value: PlayerEqualizer) {}
 }
 
 // MARK: - Engine choice
@@ -278,11 +385,9 @@ struct PlayerScreen: View {
         }
         Task {
             if let current = await playlist.load(index) {
-                takeover = Takeover(
-                    item: current,
-                    playlist: PlayerPlaylist(count: playlist.count, startIndex: index, load: playlist.load),
-                    reason: reason
-                )
+                // The same playlist: its queue already stands on `index`, with
+                // whatever order the user has put it in.
+                takeover = Takeover(item: current, playlist: playlist, reason: reason)
             } else {
                 takeover = Takeover(item: item, playlist: playlist, reason: reason)
             }

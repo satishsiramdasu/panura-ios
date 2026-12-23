@@ -36,6 +36,7 @@ final class StoreScreenshots: XCTestCase {
         /// The library has to be scanned, then the player opened and the first
         /// frames decoded.
         static let player: TimeInterval = 14
+        static let controls: TimeInterval = 9
     }
 
     override func setUpWithError() throws {
@@ -57,11 +58,27 @@ final class StoreScreenshots: XCTestCase {
         shoot("04-player", screen: "player", settle: Settle.player, tree: false)
     }
 
+    /// The player's controls and panels, held both ways and over both engines.
+    /// For looking at, not for the store: their names start with "x".
+    func testCapturePlayerControls() throws {
+        let vlc = ["-player_engine_mode", "vlc"]
+        shoot("x1-portrait", screen: "player-portrait", settle: Settle.controls, tree: false)
+        shoot("x2-portrait-vlc", screen: "player-portrait", settle: Settle.controls, tree: false, extra: vlc)
+        shoot("x3-landscape-vlc", screen: "player-landscape", settle: Settle.controls, tree: false, extra: vlc)
+        shoot("x4-portrait-speed", screen: "player-portrait-speed", settle: Settle.controls, tree: false)
+        shoot("x5-landscape-subtitles", screen: "player-landscape-subtitles", settle: Settle.controls, tree: false)
+        shoot("x6-portrait-equalizer", screen: "player-portrait-equalizer", settle: Settle.controls, tree: false, extra: vlc)
+        shoot("x7-portrait-playlist", screen: "player-portrait-playlist", settle: Settle.controls, tree: false)
+        shoot("x8-landscape-settings", screen: "player-landscape-settings", settle: Settle.controls, tree: false)
+    }
+
     /// Launches the app straight into one screen, waits, photographs it, and
     /// leaves it terminated so the next launch starts clean.
-    private func shoot(_ name: String, screen: String, settle: TimeInterval, tree wantsTree: Bool = true) {
+    private func shoot(
+        _ name: String, screen: String, settle: TimeInterval, tree wantsTree: Bool = true, extra: [String] = []
+    ) {
         let app = XCUIApplication()
-        app.launchArguments = ["-panura-screenshots", "-panura-screen", screen]
+        app.launchArguments = ["-panura-screenshots", "-panura-screen", screen] + extra
         app.launch()
         Thread.sleep(forTimeInterval: settle)
 

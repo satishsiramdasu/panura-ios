@@ -7,15 +7,11 @@ import AVKit
 /// gesture seeking / brightness / volume, ±skip, aspect zoom, controls-lock,
 /// orientation-lock, PiP, audio + subtitle tracks, and A-V sync — plus
 /// resume-from-position handled by the model.
-/// Optional playlist context so the player's next/previous buttons can advance
-/// through a list (local videos, downloads). `load` resolves an item lazily so
-/// callers needn't pre-resolve every URL up front.
-struct PlayerPlaylist {
-    let count: Int
-    let startIndex: Int
-    let load: (Int) async -> MediaItem?
-}
-
+///
+/// The controls are Android's mobile player's: the same buttons in the same
+/// groups and order, with the same artwork and sizes. What only iOS has takes a
+/// place in that grouping (AirPlay leads the top-right pill) and what iOS cannot
+/// do is left out rather than shown dead.
 struct PlayerView<Model: PlayerEngine>: View {
     let item: MediaItem
     var playlist: PlayerPlaylist? = nil
@@ -31,8 +27,9 @@ struct PlayerView<Model: PlayerEngine>: View {
     @State private var handedOver = false
     @StateObject private var model = Model.makeEngine()
 
-    // Playlist position
-    @State private var index = 0
+    /// The playing item's place in the playlist, as a source index. Kept in the
+    /// playlist's queue, not here, so it outlives this screen.
+    private var index: Int { playlist?.queue.index ?? 0 }
 
     // Control visibility
     @State private var showControls = true
@@ -86,6 +83,9 @@ struct PlayerView<Model: PlayerEngine>: View {
     @AppStorage("subtitle_color") private var subtitleColor = 0xFFFFFF
     @AppStorage("subtitle_background") private var subtitleBackground = false
     @AppStorage("subtitle_bold") private var subtitleBold = false
+    @AppStorage("subtitle_font") private var subtitleFont = ""
+    @AppStorage("subtitle_encoding") private var subtitleEncoding = ""
+    @AppStorage("subtitle_embedded_styles") private var subtitleEmbedded = true
     @AppStorage("preferred_audio_language") private var preferredAudioLang = ""
     @AppStorage("preferred_subtitle_language") private var preferredSubtitleLang = ""
     // Which gestures are live, and how far a drag has to travel. Off means the
@@ -110,9 +110,26 @@ struct PlayerView<Model: PlayerEngine>: View {
     /// stand in for this: it lingers for a moment after the gesture, and a
     /// second pinch inside that moment would measure from a stale base.
     @State private var pinching = false
-    /// Which options sheet is open, if any. Everything about audio or subtitles
-    /// that is not "which track" lives in there — see `PlayerOptionsSheet`.
-    @State private var options: PlayerOptionsSheet<Model>.Kind?
+    /// Which panel is open over the video, if any.
+    @State private var panel: PlayerPanelKind?
+    /// The screenshot card is up.
+    @State private var capturing = false
+    /// One line over the video, said once.
+    @State private var toast: String?
+    @State private var toastClear: Task<Void, Never>?
+    /// The picture mode just chosen, shown large for a moment.
+    @State private var modeHUD: String?
+    @State private var modeClear: Task<Void, Never>?
+    /// Left-hand time counts down instead of up. A tap on it swaps the two.
+    @State private var showsRemaining = false
+    /// How much of the stream is here already. Read by the ticker, because it
+    /// goes on growing while the video is paused and nothing else is published.
+    @State private var buffered: Double = 0
+    @State private var abRepeat = ABRepeat.off
+    /// When the loop last jumped back, until the jump has landed.
+    @State private var abJump: Date?
+
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     /// The iPad's rotate, which turns the picture because the system will not
     /// turn the window. Always false on a phone - see `OrientationManager`.
@@ -172,7 +189,7 @@ struct PlayerView<Model: PlayerEngine>: View {
                 // decoder keeps rendering the same frames at the same cost, and
                 // a scale on the layer is free and instant. Clipped, so a
                 // zoomed picture cannot paint over the controls.
-                .scaleEffect(videoZoom)
+                .scaleEffect(videoZoom * model.pictureScale)
                 .offset(videoPan)
                 .clipped()
                 .ignoresSafeArea()
@@ -192,7 +209,7 @@ struct PlayerView<Model: PlayerEngine>: View {
             } else if isLoading || model.failure != nil {
                 // A failure about to be handed to VLC reads as loading, not as
                 // an error the user is then told to ignore.
-                LoadingRing()
+                LoadingRing(size: largeTransport ? 72 : 64)
             }
 
             if locked {
@@ -217,6 +234,8 @@ struct PlayerView<Model: PlayerEngine>: View {
 
             // Above the controls so gesture feedback overlaps the middle buttons.
             hudLayer.allowsHitTesting(false)
+
+            panelLayer
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
@@ -230,11 +249,13 @@ struct PlayerView<Model: PlayerEngine>: View {
             await extras.prefetchPreviews()
         }
         .onAppear {
-            index = playlist?.startIndex ?? 0
             OrientationManager.allowAll()
             scheduleHide()
             startTicker()
             PlayerAnalytics.opened(engine: engineName, item: item, switchReason: switchReason)
+            #if DEBUG
+            if let shown = ScreenshotMode.playerPanel { panel = shown; showControls = false }
+            #endif
         }
         .onDisappear {
             ticker?.cancel()
@@ -249,21 +270,20 @@ struct PlayerView<Model: PlayerEngine>: View {
         // view's: it has to happen on *did* start, and only the engine's
         // delegate knows when that is. Watching `isPictureInPictureActive` from
         // here fired on *will* start instead, and killed PiP on the way in.
-        .sheet(item: $options) { kind in
-            PlayerOptionsSheet(model: model, kind: kind)
-        }
-        // A sheet covers the controls, so there is nothing to hide while it is
-        // up and nothing to keep timing out either.
-        .onChange(of: options != nil) { open in
-            if open { hideAt = nil } else { scheduleHide() }
-        }
         .onChange(of: subtitleSize) { _ in model.subtitleStyleChanged() }
         .onChange(of: subtitleColor) { _ in model.subtitleStyleChanged() }
         .onChange(of: subtitleBackground) { _ in model.subtitleStyleChanged() }
         .onChange(of: subtitleBold) { _ in model.subtitleStyleChanged() }
+        .modifier(SubtitleFileStyle(
+            font: subtitleFont, encoding: subtitleEncoding, embedded: subtitleEmbedded,
+            changed: { model.subtitleStyleChanged() }
+        ))
         .onChange(of: preferredAudioLang) { _ in model.applyPreferredLanguages() }
         .onChange(of: preferredSubtitleLang) { _ in model.applyPreferredLanguages() }
         .onChange(of: model.videoIsPortrait) { p in
+            #if DEBUG
+            if ScreenshotMode.holdsPortrait { return }
+            #endif
             if let p { OrientationManager.applyVideoOrientation(portrait: p) }
         }
         .onChange(of: model.failure) { failure in
@@ -283,6 +303,45 @@ struct PlayerView<Model: PlayerEngine>: View {
         }
         .onChange(of: model.isPlaying) { playing in
             if playing { reportFallbackOutcome(played: true) }
+        }
+    }
+
+    /// Whatever has been opened over the video: a panel, the screenshot card,
+    /// a line saying how something went.
+    @ViewBuilder
+    private var panelLayer: some View {
+        if capturing {
+            PlayerFrameCard(
+                model: model,
+                onClose: { withAnimation { capturing = false } },
+                onResult: { say($0) }
+            )
+            .transition(.opacity)
+        }
+        if let panel {
+            PlayerPanelHost(title: panel.title, scrolls: panel.scrolls, onClose: { self.panel = nil }) {
+                PlayerPanelContent(
+                    model: model,
+                    kind: panel,
+                    playlist: playlist,
+                    onAspect: { setAspect($0) },
+                    onPlay: { advance(to: $0) }
+                )
+            }
+            // A fresh one per subject, so it always slides in from its edge.
+            .id(panel)
+        }
+        if let toast {
+            Text(toast)
+                .font(.subheadline)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 18).padding(.vertical, 10)
+                .background(Color(hex: 0x1C1B1F), in: Capsule())
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.top, 60)
+                .allowsHitTesting(false)
+                .transition(.opacity)
         }
     }
 
@@ -344,6 +403,19 @@ struct PlayerView<Model: PlayerEngine>: View {
         zoomHUD = next
         if next == 1 { videoPan = .zero }   // back to fit: nothing left to look around
         else { videoPan = clampPan(videoPan, zoom: next) }
+    }
+
+    private func setAspect(_ mode: PlayerAspectMode) {
+        model.setAspect(mode)
+        resetZoom()
+        modeClear?.cancel()
+        modeHUD = mode.label
+        modeClear = Task {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation { modeHUD = nil }
+        }
+        scheduleHide()
     }
 
     /// A new aspect mode starts from fit, as on Android.
@@ -468,11 +540,9 @@ struct PlayerView<Model: PlayerEngine>: View {
     private var hudLayer: some View {
         ZStack {
             if let zoom = zoomHUD {
-                Label(String(format: "%.0f%%", zoom * 100), systemImage: "magnifyingglass")
-                    .font(.subheadline.bold())
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(Color.black.opacity(0.4), in: Capsule())
-                    .foregroundStyle(.white)
+                modeText(String(format: "%.0f%%", zoom * 100))
+            } else if let modeHUD {
+                modeText(modeHUD)
             }
             if speedBoosting {
                 Label("2×", systemImage: "forward.fill")
@@ -500,6 +570,15 @@ struct PlayerView<Model: PlayerEngine>: View {
             }
             if let z = flashZone { skipFlash(z) }
         }
+    }
+
+    /// Large and bare in the middle of the picture, as Android names a mode.
+    private func modeText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 34, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.6), radius: 6)
     }
 
     private func seekHUD(_ f: Float) -> some View {
@@ -577,25 +656,16 @@ struct PlayerView<Model: PlayerEngine>: View {
 
     private var controlsOverlay: some View {
         ZStack {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.black.opacity(0.55), .clear],
-                               startPoint: .top, endPoint: .bottom).frame(height: 130)
-                Spacer()
-                LinearGradient(colors: [.clear, .black.opacity(0.6)],
-                               startPoint: .top, endPoint: .bottom).frame(height: 170)
-            }
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
+            Color.black.opacity(0.3)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
 
-            // Top bar pinned to the top; bottom bar hugs the very bottom edge
-            // (no extra bottom inset) so it sits low, matching Android.
             VStack(spacing: 0) {
                 topBar
-                Spacer()
+                Spacer(minLength: 0)
                 bottomBar
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 6)
+            .padding(.horizontal, PlayerMetrics.edge)
             // Above the centre transport, which is drawn after it. The scrub
             // preview hangs off the bar and the play button sat on top of it —
             // the thumbnail appeared to go *under* the button. Nothing else
@@ -606,67 +676,131 @@ struct PlayerView<Model: PlayerEngine>: View {
             // Hidden only during a swipe-seek (not a slider drag) so the seek HUD
             // reads clearly and the buttons reliably return when the finger lifts.
             if model.failure == nil {
-                centerTransport.opacity(isGestureSeeking ? 0 : 1)
+                centerTransport.opacity(isGestureSeeking || modeHUD != nil || zoomHUD != nil ? 0 : 1)
+            }
+
+            if let playlist, playlist.count > 1 {
+                iconButton("playlist", "Playlist") { open(.playlist) }
+                    .background(PlayerMetrics.pill, in: Circle())
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, PlayerMetrics.edge)
             }
         }
+        .foregroundStyle(.white)
     }
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            iconButton("xmark") { close() }
-                .background(Color.black.opacity(0.3), in: Circle())
-            Text(model.displayTitle.isEmpty ? item.title : model.displayTitle)
-                .lineLimit(1).font(.headline)
-            Spacer()
-            HStack(spacing: 4) {
+            iconButton("arrow_left", "Back") { close() }
+                .background(PlayerMetrics.pill, in: Circle())
+            MarqueeTitle(text: model.displayTitle.isEmpty ? item.title : model.displayTitle)
+                .font(.headline)
+            pill {
                 if model.supportsAirPlay {
-                    AirPlayButton().frame(width: 40, height: 40)
+                    AirPlayButton().frame(width: PlayerMetrics.button, height: PlayerMetrics.button)
                 }
-                if model.supportsPictureInPicture {
-                    iconButton(model.isPictureInPictureActive ? "pip.exit" : "pip.enter") {
-                        model.togglePictureInPicture(); scheduleHide()
+                iconButton("lock_open", "Lock controls") { lock() }
+                moreMenu
+            }
+        }
+    }
+
+    /// A group of buttons on one rounded ground.
+    private func pill<Buttons: View>(@ViewBuilder _ buttons: () -> Buttons) -> some View {
+        HStack(spacing: PlayerMetrics.gap, content: buttons)
+            .background(PlayerMetrics.pill, in: Capsule())
+    }
+
+    /// The ⋮ button: everything that is not wanted often enough for a button
+    /// of its own. The badge says what is running in there.
+    private var moreMenu: some View {
+        Menu {
+            Button { open(.settings) } label: { menuLabel("Player Settings", "settings") }
+            Button { open(.sleep) } label: { menuLabel(sleepTitle, "timer") }
+            if model.supportsEqualizer {
+                Button { open(.equalizer) } label: { menuLabel("Equalizer", "equalizer") }
+            }
+            Button { playInBackground() } label: { menuLabel("Play in Background", "headset") }
+                .disabled(model.failure != nil)
+            Button { startCapture() } label: { menuLabel("Screenshot", "camera") }
+                .disabled(model.failure != nil)
+            Button { cycleABRepeat() } label: { menuLabel(abRepeat.title, "loop_all") }
+                .disabled(model.totalSeconds <= 0)
+        } label: {
+            PlayerGlyph("more_vert")
+                .overlay(alignment: .topTrailing) {
+                    if let badge = model.sleepLabel ?? abRepeat.badge {
+                        Text(badge)
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(PanuraTheme.onAccent)
+                            .padding(.horizontal, 4).padding(.vertical, 1)
+                            .background(PanuraTheme.accent, in: Capsule())
+                            .fixedSize()
                     }
                 }
-                iconButton("lock.fill") { lock() }
-            }
-            .background(Color.black.opacity(0.3), in: Capsule())
         }
-        .foregroundStyle(.white)
+        .menuOrder(.fixed)
+        .holdsControls(holdForMenu)
+        .accessibilityLabel("More")
+    }
+
+    private var sleepTitle: String {
+        guard let left = model.sleepLabel else { return "Sleep Timer" }
+        return "Sleep Timer (" + left + ")"
+    }
+
+    private func menuLabel(_ title: String, _ icon: String) -> some View {
+        Label { Text(title) } icon: { Image("player_" + icon).renderingMode(.template) }
     }
 
     /// Buffering, and not because a hold-to-speed gesture outran the buffer —
     /// that one is the user's own doing and shows its own badge.
     private var isLoading: Bool { model.buffering && !speedBoosting && model.failure == nil }
 
+    /// Android has two sizes, for a phone held up and a phone held sideways. An
+    /// iPad has room for the larger one either way.
+    private var largeTransport: Bool {
+        verticalSizeClass == .compact || UIDevice.current.userInterfaceIdiom == .pad
+    }
+
     private var centerTransport: some View {
-        HStack(spacing: 40) {
-            if playlist != nil {
-                circleTransport("backward.end.fill", size: 52, icon: 20, enabled: canPrevious) { goToPrevious() }
-            }
+        let side: CGFloat = largeTransport ? 58 : 48
+        let sideIcon: CGFloat = largeTransport ? 34 : 28
+        let middle: CGFloat = largeTransport ? 77 : 64
+        let middleIcon: CGFloat = largeTransport ? 58 : 48
+        return HStack(spacing: 40) {
+            circleTransport("skip_prev", "Previous", size: side, icon: sideIcon) { goToPrevious() }
             // The spinner occupies this spot while the video is opening, so the
             // play button gives it up rather than sitting on top of it. Its
             // width is held, or the skip buttons would jump inwards and back
             // every time the stream rebuffers.
             if isLoading {
-                Color.clear.frame(width: 70, height: 70)
+                Color.clear.frame(width: middle, height: middle)
             } else {
-                circleTransport(model.isPlaying ? "pause.fill" : "play.fill", size: 70, icon: 32) {
+                circleTransport(
+                    model.isPlaying ? "pause" : "play",
+                    model.isPlaying ? "Pause" : "Play",
+                    size: middle, icon: middleIcon
+                ) {
                     model.togglePlay(); scheduleHide()
                 }
             }
-            if playlist != nil {
-                circleTransport("forward.end.fill", size: 52, icon: 20, enabled: canNext) { goToNext() }
-            }
+            circleTransport("skip_next", "Next", size: side, icon: sideIcon, enabled: canNext) { goToNext() }
         }
     }
 
     private var bottomBar: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 4) {
             HStack(spacing: 12) {
-                Text(displayElapsed).font(.caption.monospacedDigit())
+                Text(displayElapsed)
+                    .font(.caption.monospacedDigit())
+                    .contentShape(Rectangle())
+                    .onTapGesture { showsRemaining.toggle(); scheduleHide() }
+                    .accessibilityHint("Switches between time played and time left")
                 ChapterScrubber(
                     fraction: Double(seekPreview ?? model.position),
                     cuts: chapterCuts,
+                    buffered: buffered,
                     active: seekPreview != nil,
                     onScrub: { scrub(to: $0) },
                     onCommit: { commitScrub(to: $0) }
@@ -685,57 +819,84 @@ struct PlayerView<Model: PlayerEngine>: View {
                     Text(model.total).font(.caption.monospacedDigit())
                 }
             }
-            .foregroundStyle(.white)
+            .padding(.horizontal, PlayerMetrics.edge)
 
-            // The roomiest button size that fits, tried in order. The last,
-            // glyphs only, fits any phone — so the row can never be wider than
-            // the screen and drag the seek bar and top bar out with it.
+            // The widest buttons that fit, tried in order, so the row can never
+            // be wider than the screen and drag the seek bar and top bar out
+            // with it.
             ViewThatFits(in: .horizontal) {
-                ForEach(QuickMetrics.steps, id: \.self) { size in
-                    quickRow.environment(\.quickButton, size)
+                ForEach(PlayerMetrics.buttonWidths, id: \.self) { width in
+                    buttonRow.environment(\.playerButtonWidth, width)
                 }
             }
-            .foregroundStyle(.white)
         }
+        // Android's: the system's own inset where there is one, 16 where the
+        // screen's edge is bare.
+        .padding(.bottom, Self.hasBottomInset ? 0 : 16)
     }
 
-    private var quickRow: some View {
-        HStack(spacing: 0) {
-            // Bottom-left group
-            HStack(spacing: QuickMetrics.buttonGap) {
+    private static var hasBottomInset: Bool {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+        return (windows.first(where: \.isKeyWindow)?.safeAreaInsets.bottom ?? 0) > 0
+    }
+
+    private var buttonRow: some View {
+        HStack(spacing: 8) {
+            if model.isLive { livePill }
+            pill {
                 audioQuick
                 subtitleQuick
                 if !model.qualities.isEmpty { qualityQuick }
             }
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(Color.black.opacity(0.3), in: Capsule())
-
-            Spacer(minLength: QuickMetrics.groupGap)
-
-            // Bottom-right group
-            HStack(spacing: QuickMetrics.buttonGap) {
-                quickAction("rotate.right", "Rotate") { rotate(); scheduleHide() }
-                sleepQuick
-                speedQuick
-                aspectAction
+            Spacer(minLength: 0)
+            pill {
+                glyphButton("screen_rotation", "Rotate") { rotate(); scheduleHide() }
+                glyphButton("speed", "Playback speed") { open(.speed) }
+                aspectButton
+                if model.supportsPictureInPicture {
+                    glyphButton("pip", "Picture in Picture") {
+                        model.togglePictureInPicture(); scheduleHide()
+                    }
+                }
             }
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(Color.black.opacity(0.3), in: Capsule())
         }
     }
 
+    /// Android puts this in place of the track buttons. Here it joins them:
+    /// a live stream can carry audio and subtitle tracks too.
+    private var livePill: some View {
+        let atEdge = model.isAtLiveEdge
+        return Button { model.goLive(); scheduleHide() } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color(hex: atEdge ? 0xE53935 : 0x9E9E9E))
+                    .frame(width: 8, height: 8)
+                Text(atEdge ? "LIVE" : "Go Live").font(.caption.weight(.semibold)).lineLimit(1).fixedSize()
+            }
+            .padding(.horizontal, 10)
+            .frame(height: PlayerMetrics.button)
+            .background(PlayerMetrics.pill, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(atEdge)
+    }
+
     private func circleTransport(
-        _ system: String, size: CGFloat, icon: CGFloat, enabled: Bool = true,
+        _ icon: String, _ label: String, size: CGFloat, icon iconSize: CGFloat, enabled: Bool = true,
         _ action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Image(systemName: system).font(.system(size: icon))
+            PlayerIcon(icon, size: iconSize)
                 .frame(width: size, height: size)
-                .background(Color.black.opacity(0.3), in: Circle())
+                .background(PlayerMetrics.pill, in: Circle())
+                .contentShape(Circle())
         }
+        .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.35)
-        .foregroundStyle(.white)
+        .accessibilityLabel(label)
     }
 
     /// Chapter starts as fractions of the whole, for the bar's cuts.
@@ -799,114 +960,50 @@ struct PlayerView<Model: PlayerEngine>: View {
     }
 
     private var displayElapsed: String {
-        if let f = seekPreview { return PlayerClock.format(Double(f) * model.totalSeconds) }
+        let total = model.totalSeconds
+        if showsRemaining, total > 0 {
+            let at = seekPreview.map { Double($0) * total } ?? model.elapsedSeconds
+            return "-" + PlayerClock.format(max(0, total - at))
+        }
+        if let f = seekPreview { return PlayerClock.format(Double(f) * total) }
         return model.elapsed
     }
 
-    /// Aspect cycle button with a fixed-width label so "Stretch" doesn't widen
-    /// the bottom-right group (the icon + text both swap per mode).
-    private var aspectAction: some View {
-        Button {
-            model.cycleAspect(); resetZoom(); scheduleHide()
-        } label: {
-            quickActionLabel(model.aspect.icon, model.aspect.label)
-        }
-        .foregroundStyle(.white)
+    /// Tap for the next mode, hold for the list of them. Gestures rather than a
+    /// Button, whose action would also fire when the hold is let go.
+    private var aspectButton: some View {
+        PlayerGlyph(model.aspect.icon)
+            .onTapGesture { setAspect(model.aspect.next) }
+            .onLongPressGesture(minimumDuration: 0.4) { open(.aspect) }
+            .accessibilityElement()
+            .accessibilityLabel("Video zoom")
+            .accessibilityValue(model.aspect.label)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { setAspect(model.aspect.next) }
+            .accessibilityAction(named: "Choose video zoom") { open(.aspect) }
     }
 
-    /// Quality as a menu quick action, same shape as `speedQuick` — the label
-    /// carries the current selection, so the choice is readable without opening
-    /// anything. Each row also shows the rough size at that bitrate.
     private var qualityQuick: some View {
         Menu {
             Section {
-            ForEach(model.qualities) { q in
-                Button {
-                    model.selectQuality(q); scheduleHide()
-                } label: {
-                    // Built as an explicit String: a ternary of interpolations
-                    // makes Label's LocalizedStringKey overload a candidate, and
-                    // the size would render as a literal key.
-                    let size = q.sizeEstimate(durationSeconds: model.totalSeconds)
-                    let title: String = size.isEmpty ? q.label : q.label + "  ·  " + size
-                    tick(title, model.currentQualityId == q.id)
+                Button { open(.quality) } label: { menuLabel("Quality settings", "settings") }
+            }
+            Section("Quality") {
+                ForEach(model.qualities) { quality in
+                    Button {
+                        model.selectQuality(quality); scheduleHide()
+                    } label: {
+                        tick(quality.label, model.currentQualityId == quality.id)
+                    }
                 }
             }
-            } header: {
-                Label("Quality", systemImage: "rectangle.stack")
-            }
         } label: {
-            quickActionLabel("rectangle.stack", currentQualityLabel)
+            PlayerGlyph("quality")
         }
-        .foregroundStyle(.white)
+        .menuOrder(.fixed)
         .holdsControls(holdForMenu)
+        .accessibilityLabel("Quality")
     }
-
-    /// "Quality" while on Auto, otherwise the chosen rendition ("1080p").
-    private var currentQualityLabel: String {
-        guard let current = model.qualities.first(where: { $0.id == model.currentQualityId }),
-              current.id != PlayerQuality.auto.id
-        else { return "Quality" }
-        return current.label
-    }
-
-    /// Playback speed as a bottom-right quick action (menu on tap).
-    private var speedQuick: some View {
-        Menu {
-            Section {
-            ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
-                Button {
-                    model.setRate(Float(r)); scheduleHide()
-                } label: {
-                    tick(r == 1.0 ? "Normal" : Self.speedText(r), model.rate == Float(r))
-                }
-            }
-            } header: {
-                Label("Playback speed", systemImage: "speedometer")
-            }
-        } label: {
-            quickActionLabel(
-                "speedometer",
-                model.rate == 1.0 ? "Speed" : Self.speedText(Double(model.rate))
-            )
-        }
-        .foregroundStyle(.white)
-        .holdsControls(holdForMenu)
-    }
-
-    /// Sleep timer, beside the speed control. Its label counts down while one
-    /// is running, because a timer you cannot see the end of is one you will
-    /// not trust to be running at all.
-    private var sleepQuick: some View {
-        Menu {
-            Section {
-            if model.sleepRemaining != nil {
-                Button(role: .destructive) {
-                    model.cancelSleepTimer(); scheduleHide()
-                } label: { Label("Cancel timer", systemImage: "xmark") }
-            }
-            ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
-                Button {
-                    model.startSleepTimer(minutes: minutes); scheduleHide()
-                } label: { Text("\(minutes) minutes") }
-            }
-            } header: {
-                Label("Sleep timer", systemImage: "moon")
-            }
-        } label: {
-            quickActionLabel(
-                model.sleepRemaining == nil ? "moon" : "moon.fill",
-                model.sleepLabel ?? "Sleep"
-            )
-        }
-        .foregroundStyle(model.sleepRemaining == nil ? .white : PanuraTheme.accent)
-        .holdsControls(holdForMenu)
-    }
-
-    /// "%g" trims trailing zeros: 1.5 → "1.5×", 2 → "2×", 0.75 → "0.75×".
-    /// Interpolating a Float straight into Text goes via LocalizedStringKey and
-    /// prints "1.500000×", so format it to a plain String first.
-    private static func speedText(_ r: Double) -> String { String(format: "%g×", r) }
 
     // MARK: lock overlay
 
@@ -916,17 +1013,13 @@ struct PlayerView<Model: PlayerEngine>: View {
                 VStack {
                     HStack {
                         Spacer()
-                        Button { unlock() } label: {
-                            Image(systemName: "lock.fill")
-                                .font(.title3)
-                                .padding(14)
-                                .background(.ultraThinMaterial, in: Circle())
-                                .foregroundStyle(.white)
-                        }
+                        iconButton("lock", "Unlock controls") { unlock() }
+                            .background(Color.black.opacity(0.5), in: Circle())
+                            .foregroundStyle(.white)
                     }
                     Spacer()
                 }
-                .padding()
+                .padding(.horizontal, PlayerMetrics.edge)
                 .transition(.opacity)
             }
         }
@@ -934,20 +1027,16 @@ struct PlayerView<Model: PlayerEngine>: View {
 
     // MARK: reusable buttons
 
-    private func iconButton(_ system: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: system).font(.title3).frame(width: 40, height: 40)
-        }
+    /// A button at Android's one size, wherever it stands.
+    private func iconButton(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        glyphButton(icon, label, action).environment(\.playerButtonWidth, PlayerMetrics.button)
     }
 
-    private func quickAction(_ system: String, _ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            quickActionLabel(system, title)
-        }
-    }
-
-    private func quickActionLabel(_ system: String, _ title: String) -> some View {
-        QuickActionLabel(system: system, title: title)
+    /// The same, at the width the bottom row settled on.
+    private func glyphButton(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { PlayerGlyph(icon) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
     }
 
     private func failureView(_ text: String) -> some View {
@@ -989,17 +1078,20 @@ struct PlayerView<Model: PlayerEngine>: View {
 
     // MARK: audio and subtitle menus
 
-    /// Audio: the track list, and a way through to everything else.
+    /// Audio: a way through to everything about it, then the track list.
     ///
     /// Flat, deliberately. This menu used to carry submenus for delay, boost
     /// and preferred language, and SwiftUI rebuilds a nested `Menu` whenever
     /// the parent's body runs — which here is several times a second, because
     /// the engine publishes a new position on every time observation. Two
-    /// platters ended up drawn over each other. A section header and a row that
-    /// opens a sheet cost nothing and cannot flicker.
+    /// platters ended up drawn over each other. A row that opens a panel costs
+    /// nothing and cannot flicker.
     private var audioQuick: some View {
         Menu {
             Section {
+                Button { open(.audio) } label: { menuLabel("Audio settings", "settings") }
+            }
+            Section("Audio track") {
                 if model.audioTracks.isEmpty {
                     Text("No audio tracks")
                 }
@@ -1010,32 +1102,31 @@ struct PlayerView<Model: PlayerEngine>: View {
                         tick(t.name, model.currentAudioId == t.id)
                     }
                 }
-            } header: {
-                Label("Audio track", systemImage: "waveform")
-            }
-
-            Section {
-                Button {
-                    options = .audio
-                } label: {
-                    Label("Audio settings", systemImage: "slider.horizontal.3")
-                }
             }
         } label: {
-            quickActionLabel("waveform", "Audio")
+            PlayerGlyph("audio_track")
         }
-        .foregroundStyle(.white)
+        .menuOrder(.fixed)
         .holdsControls(holdForMenu)
+        .accessibilityLabel("Audio")
     }
 
-    /// Subtitles, same shape: the tracks, then the sheet.
+    /// Subtitles, same shape. Off is a row here as well as in the panel: turning
+    /// them off is half of what this button is opened for.
     private var subtitleQuick: some View {
         Menu {
             Section {
-                Button {
-                    model.selectSubtitle(-1); scheduleHide()
-                } label: {
-                    tick("Off", model.currentSubtitleId < 0)
+                Button { open(.subtitles) } label: { menuLabel("Subtitle settings", "settings") }
+            }
+            Section("Subtitle track") {
+                if model.subtitleTracks.isEmpty {
+                    Text("No subtitles")
+                } else {
+                    Button {
+                        model.selectSubtitle(-1); scheduleHide()
+                    } label: {
+                        tick("Off", model.currentSubtitleId < 0)
+                    }
                 }
                 ForEach(model.subtitleTracks) { t in
                     Button {
@@ -1044,28 +1135,71 @@ struct PlayerView<Model: PlayerEngine>: View {
                         tick(t.name, model.currentSubtitleId == t.id)
                     }
                 }
-            } header: {
-                Label("Subtitle track", systemImage: "captions.bubble")
-            }
-
-            Section {
-                Button {
-                    options = .subtitles
-                } label: {
-                    Label("Subtitle settings", systemImage: "textformat")
-                }
             }
         } label: {
-            quickActionLabel("captions.bubble", "Subtitles")
+            PlayerGlyph("subtitle_track")
         }
-        .foregroundStyle(.white)
+        .menuOrder(.fixed)
         .holdsControls(holdForMenu)
+        .accessibilityLabel("Subtitles")
     }
-
 
     // MARK: actions
 
-    /// The X. Through the session, so the engine, its surface and the parking
+    /// Opens a panel. The controls go: it stands where they were.
+    private func open(_ kind: PlayerPanelKind) {
+        withAnimation { showControls = false }
+        hideAt = nil
+        panel = kind
+    }
+
+    private func startCapture() {
+        hideAt = nil
+        withAnimation { showControls = false; capturing = true }
+    }
+
+    /// The screen closes and the sound goes on. No advert on the way out: the
+    /// video has not ended.
+    private func playInBackground() {
+        ScreenBrightness.restore()
+        PlaybackSession.shared.playInBackground()
+    }
+
+    private func say(_ text: String) {
+        toastClear?.cancel()
+        withAnimation { toast = text }
+        toastClear = Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation { toast = nil }
+        }
+    }
+
+    // MARK: A-B repeat
+
+    private func cycleABRepeat() {
+        abRepeat = abRepeat.next(at: model.elapsedSeconds)
+        abJump = nil
+        scheduleHide()
+    }
+
+    /// Back to A once playback reaches B. Checked on the ticker.
+    ///
+    /// A jump takes a moment, and until it lands the engine still reports the
+    /// old time. Asking again meanwhile would restart the seek every quarter
+    /// second and it would never finish.
+    private func loopIfNeeded(_ now: Date) {
+        guard case let .loop(a, b) = abRepeat else { return }
+        if let jumped = abJump {
+            guard model.elapsedSeconds < b || now.timeIntervalSince(jumped) > 3 else { return }
+            abJump = nil
+        }
+        guard model.elapsedSeconds >= b else { return }
+        abJump = now
+        model.seekExact(seconds: a)
+    }
+
+    /// The back arrow. Through the session, so the engine, its surface and the parking
     /// view all go together — `model.stop()` alone left the session holding a
     /// dead engine.
     private func close() {
@@ -1105,18 +1239,32 @@ struct PlayerView<Model: PlayerEngine>: View {
 
     // MARK: playlist next / previous
 
-    private var canPrevious: Bool { playlist != nil && index > 0 }
-    private var canNext: Bool { if let pl = playlist { return index + 1 < pl.count }; return false }
+    private var canNext: Bool { playlist?.queue.next != nil }
 
-    private func goToPrevious() { advance(to: index - 1) }
-    private func goToNext() { advance(to: index + 1) }
+    /// Back to the start of this one, unless it has only just begun — then the
+    /// one before it. Android's rule, and every music player's.
+    private func goToPrevious() {
+        if model.elapsedSeconds <= 3, let previous = playlist?.queue.previous {
+            advance(to: previous)
+        } else {
+            model.seek(to: 0)
+            scheduleHide()
+        }
+    }
+
+    private func goToNext() {
+        if let next = playlist?.queue.next { advance(to: next) }
+    }
 
     private func advance(to newIndex: Int) {
         guard let pl = playlist, newIndex >= 0, newIndex < pl.count else { return }
-        scheduleHide()
+        if showControls { scheduleHide() }
         Task {
             if let next = await pl.load(newIndex) {
-                index = newIndex
+                pl.queue.index = newIndex
+                // A and B are places in the video that is going away.
+                abRepeat = .off
+                abJump = nil
                 model.play(item: next)
             }
         }
@@ -1186,6 +1334,11 @@ struct PlayerView<Model: PlayerEngine>: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
                 let now = Date()
+                loopIfNeeded(now)
+                if showControls {
+                    let ahead = model.bufferedFraction
+                    if abs(ahead - buffered) > 0.002 { buffered = ahead }
+                }
                 if let m = lastScrubMove, now.timeIntervalSince(m) < 3 { scheduleHide(); continue }
                 if locked {
                     if lockRevealed, let d = lockHideAt, now >= d {
@@ -1352,73 +1505,55 @@ enum PlayerLanguages {
     ]
 }
 
-/// Every control in the two capsules is the same width, whatever its
-/// caption says at the time.
-///
-/// Four change their own label as they are used — Speed becomes "1.5×", Fit
-/// becomes "Fill", Quality becomes "1080p", Sleep becomes "42m" — and a row
-/// of self-sizing buttons re-spaces itself every time one of them does,
-/// with the widest caption shoving its neighbours apart. So they share one
-/// width, chosen by `ViewThatFits` from `steps`.
-///
-/// That replaced a width computed from a measured screen. The arithmetic
-/// could not see the spacing SwiftUI adds around a Spacer, so seven buttons
-/// came out about 20pt too wide, and before the first measurement they were
-/// full size; either way the row pushed the whole overlay past both edges.
-/// Letting layout try each size cannot be wrong about what fits.
-private enum QuickMetrics {
-    static let steps: [QuickButtonSize] = [
-        // Roomy enough for "Subtitles" at full size.
-        QuickButtonSize(width: 58, captions: true),
-        QuickButtonSize(width: 52, captions: true),
-        // Below this a caption is squeezed past legibility.
-        QuickButtonSize(width: 46, captions: true),
-        // Glyphs carry the row.
-        QuickButtonSize(width: 40, captions: false),
-        // Nothing useful is left of a 17pt glyph's tap target below this.
-        QuickButtonSize(width: 34, captions: false),
-    ]
-    /// Between the two capsules, at their closest.
-    static let groupGap: CGFloat = 12
-    static let buttonGap: CGFloat = 4
-}
+/// The A-B loop: a stretch of the video played over and over.
+private enum ABRepeat: Equatable {
+    case off
+    case start(Double)
+    case loop(Double, Double)
 
-struct QuickButtonSize: Hashable {
-    let width: CGFloat
-    let captions: Bool
-}
+    /// One button walks through it: set A, set B, clear.
+    func next(at seconds: Double) -> ABRepeat {
+        switch self {
+        case .off:
+            return .start(max(0, seconds))
+        case let .start(a):
+            // B has to come after A; a tap before it moves A instead.
+            return seconds > a ? .loop(a, seconds) : .start(max(0, seconds))
+        case .loop:
+            return .off
+        }
+    }
 
-private struct QuickButtonSizeKey: EnvironmentKey {
-    static let defaultValue = QuickMetrics.steps[0]
-}
+    var title: String {
+        switch self {
+        case .off: return "A-B Repeat: Set A"
+        case .start: return "A-B Repeat: Set B"
+        case .loop: return "A-B Repeat: Clear"
+        }
+    }
 
-extension EnvironmentValues {
-    var quickButton: QuickButtonSize {
-        get { self[QuickButtonSizeKey.self] }
-        set { self[QuickButtonSizeKey.self] = newValue }
+    var badge: String? {
+        switch self {
+        case .off: return nil
+        case .start: return "A"
+        case .loop: return "A-B"
+        }
     }
 }
 
-/// The stack inside every quick action: glyph over caption, at the width the
-/// row settled on, one line of caption that shrinks rather than wrapping.
-private struct QuickActionLabel: View {
-    let system: String
-    let title: String
-    @Environment(\.quickButton) private var size
+/// The subtitle settings that used to be out of the player's reach. Apart from
+/// the others because one more `onChange` on that chain is one the compiler
+/// gives up on.
+private struct SubtitleFileStyle: ViewModifier {
+    let font: String
+    let encoding: String
+    let embedded: Bool
+    let changed: () -> Void
 
-    var body: some View {
-        VStack(spacing: 4) {
-            Image(systemName: system).font(.system(size: 17))
-            if size.captions {
-                Text(title)
-                    .font(.system(size: 11))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-        }
-        .frame(width: size.width)
-        // Without this the glyph-only row has a smaller tap target than the
-        // captioned one, for no reason the user can see.
-        .frame(height: 38)
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: font) { _ in changed() }
+            .onChange(of: encoding) { _ in changed() }
+            .onChange(of: embedded) { _ in changed() }
     }
 }

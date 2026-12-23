@@ -444,6 +444,9 @@ struct StreamView: View {
         return PlayerPlaylist(count: channels.count, startIndex: playIndex) { i in
             guard i >= 0, i < channels.count else { return nil }
             return MediaItem(title: channels[i].name, url: channels[i].url, headers: headers)
+        } row: { i in
+            guard i >= 0, i < channels.count else { return PlayerPlaylist.Row(title: "") }
+            return PlayerPlaylist.Row(title: channels[i].name, imageURL: channels[i].logo)
         }
     }
 }

@@ -39,6 +39,11 @@ final class PlaybackSession: ObservableObject {
     /// background. Drives the bar, and is what tapping it brings back.
     @Published private(set) var minimized: Playing?
 
+    /// Playing on as audio, with no picture anywhere: the player's "Play in
+    /// Background". Picture in Picture sets `minimized` too, but floats its own
+    /// controls; this has none, so it is what puts the bar up.
+    @Published private(set) var inBackground = false
+
     /// The live engine, kept here so it survives the screen. Exactly one is
     /// non-nil while something is playing.
     ///
@@ -137,6 +142,7 @@ final class PlaybackSession: ObservableObject {
         parking?.removeFromSuperview()
         parking = nil
         minimized = nil
+        inBackground = false
         presented = nil
     }
 
@@ -144,6 +150,8 @@ final class PlaybackSession: ObservableObject {
     /// restore.
     func restore() {
         guard let playing = minimized else { return }
+        inBackground = false
+        apple?.setFloatsWhenLeavingApp(true)
         // Without animation, on purpose. Picture in Picture is already
         // animating its window back into the parked surface, which fills the
         // screen; a cover sliding up from the bottom on top of that is a
@@ -173,6 +181,18 @@ final class PlaybackSession: ObservableObject {
         guard let playing = presented else { return }
         park()
         minimized = playing
+        presented = nil
+    }
+
+    /// Close the screen and keep the sound, as Android's button does. It goes on
+    /// when the phone locks or the app is left, whatever the setting says: that
+    /// is what was just asked for.
+    func playInBackground() {
+        guard let playing = presented else { return }
+        park()
+        minimized = playing
+        inBackground = true
+        apple?.setFloatsWhenLeavingApp(false)
         presented = nil
     }
 
