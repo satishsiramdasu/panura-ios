@@ -4,6 +4,12 @@ name: iOS Tests
 # macOS minutes bill at 10x.
 on:
   workflow_dispatch:
+    inputs:
+      mac:
+        description: 'Which Mac. Intel builds slower, but is often free when Apple silicon is not.'
+        type: choice
+        options: [macos-15, macos-15-intel]
+        default: macos-15
 
 concurrency:
   group: ios-tests-${{ github.ref }}
@@ -14,8 +20,8 @@ permissions:
 
 jobs:
   test:
-    runs-on: macos-15
-    timeout-minutes: 35
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
 

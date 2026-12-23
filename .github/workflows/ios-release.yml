@@ -52,6 +52,11 @@ name: iOS Release (TestFlight)
 on:
   workflow_dispatch:
     inputs:
+      mac:
+        description: 'Which Mac. Intel builds slower, but is often free when Apple silicon is not.'
+        type: choice
+        options: [macos-15, macos-15-intel]
+        default: macos-15
       marketing_version:
         description: 'Version people see (e.g. 1.0). Blank keeps project.yml.'
         required: false
@@ -63,8 +68,8 @@ concurrency:
 
 jobs:
   release:
-    runs-on: macos-15
-    timeout-minutes: 60
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
 

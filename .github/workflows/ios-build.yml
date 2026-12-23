@@ -6,6 +6,12 @@ name: iOS Build
 # and never twice at once.
 on:
   workflow_dispatch:
+    inputs:
+      mac:
+        description: 'Which Mac. Intel builds slower, but is often free when Apple silicon is not.'
+        type: choice
+        options: [macos-15, macos-15-intel]
+        default: macos-15
 
 # A second push supersedes the first instead of paying for both.
 concurrency:
@@ -14,7 +20,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac }}
     steps:
       - uses: actions/checkout@v5
 
