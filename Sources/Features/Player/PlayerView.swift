@@ -112,6 +112,8 @@ struct PlayerView<Model: PlayerEngine>: View {
     @State private var pinching = false
     /// Which panel is open over the video, if any.
     @State private var panel: PlayerPanelKind?
+    /// The bottom bar's open menu. Everything but its button steps back for it.
+    @State private var quickMenu: QuickMenuKind?
     /// The video was playing when the panel opened, so it carries on after.
     @State private var pausedByPanel = false
     /// It was live, at the newest point: it goes back there, not to where it stopped.
@@ -699,7 +701,7 @@ struct PlayerView<Model: PlayerEngine>: View {
                 .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                topBar.padding(.top, Self.topGap)
+                topBar.padding(.top, Self.topGap).opacity(chrome)
                 Spacer(minLength: 0)
                 bottomBar
             }
@@ -714,7 +716,7 @@ struct PlayerView<Model: PlayerEngine>: View {
             // Hidden only during a swipe-seek (not a slider drag) so the seek HUD
             // reads clearly and the buttons reliably return when the finger lifts.
             if model.failure == nil {
-                centerTransport.opacity(isGestureSeeking || modeHUD != nil || zoomHUD != nil ? 0 : 1)
+                centerTransport.opacity(quickMenu != nil || isGestureSeeking || modeHUD != nil || zoomHUD != nil ? 0 : 1)
             }
 
             if let playlist, playlist.count > 1 {
@@ -722,9 +724,11 @@ struct PlayerView<Model: PlayerEngine>: View {
                     .background(PlayerMetrics.pill, in: Circle())
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.trailing, PlayerMetrics.edge)
+                    .opacity(chrome)
             }
         }
         .foregroundStyle(.white)
+        .overlayPreferenceValue(QuickMenuAnchors.self) { quickMenuLayer($0) }
     }
 
     private var topBar: some View {
@@ -746,8 +750,11 @@ struct PlayerView<Model: PlayerEngine>: View {
     /// A group of buttons on one rounded ground.
     private func pill<Buttons: View>(@ViewBuilder _ buttons: () -> Buttons) -> some View {
         HStack(spacing: PlayerMetrics.gap, content: buttons)
-            .background(PlayerMetrics.pill, in: Capsule())
+            .background(PlayerMetrics.pill.opacity(chrome), in: Capsule())
     }
+
+    /// 0 while a menu of the bottom bar is open: only its button stays.
+    private var chrome: Double { quickMenu == nil ? 1 : 0 }
 
     /// The ⋮ button: everything that is not wanted often enough for a button
     /// of its own. The badge says what is running in there.
@@ -858,6 +865,7 @@ struct PlayerView<Model: PlayerEngine>: View {
                 }
             }
             .padding(.horizontal, PlayerMetrics.edge)
+            .opacity(chrome)
 
             // The widest buttons that fit, tried in order, so the row can never
             // be wider than the screen and drag the seek bar and top bar out
@@ -886,21 +894,23 @@ struct PlayerView<Model: PlayerEngine>: View {
 
     private var buttonRow: some View {
         HStack(spacing: 8) {
-            if model.isLive { livePill }
+            if model.isLive { livePill.opacity(chrome) }
             pill {
-                audioQuick
-                subtitleQuick
-                if !model.qualities.isEmpty { qualityQuick }
+                quickButton(.audio, "audio_track", "Audio")
+                quickButton(.subtitles, "subtitle_track", "Subtitles")
+                if !model.qualities.isEmpty { quickButton(.quality, "quality", "Quality") }
             }
             Spacer(minLength: 0)
             pill {
                 glyphButton("screen_rotation", "Rotate") { rotate(); scheduleHide() }
-                speedQuick
-                aspectButton
+                    .opacity(chrome)
+                quickButton(.speed, "speed", "Playback speed")
+                aspectButton.opacity(chrome)
                 if model.supportsPictureInPicture {
                     glyphButton("pip", "Picture in Picture") {
                         model.togglePictureInPicture(); scheduleHide()
                     }
+                    .opacity(chrome)
                 }
             }
         }
@@ -1025,24 +1035,86 @@ struct PlayerView<Model: PlayerEngine>: View {
             .accessibilityAction(named: "Choose video zoom") { open(.aspect) }
     }
 
-    /// Playback speed: pick one and it is done, as with a track.
-    private var speedQuick: some View {
-        Menu {
-            Section("Playback speed") {
-                ForEach(speeds, id: \.self) { speed in
-                    Button {
-                        model.setRate(speed); scheduleHide()
-                    } label: {
-                        tick(String(format: "%g×", Double(speed)), model.rate == speed)
-                    }
+    /// A button of the bar that opens a menu: lit while its own is open, out of
+    /// sight while another's is. Kept in place, so it never moves.
+    private func quickButton(_ kind: QuickMenuKind, _ icon: String, _ label: String) -> some View {
+        let lit = quickMenu == kind
+        return Button { withAnimation(.easeOut(duration: 0.15)) { quickMenu = kind } } label: {
+            PlayerGlyph(icon)
+                .foregroundStyle(lit ? Color(hex: 0x111114) : .white)
+                .background { if lit { Circle().fill(PanuraTheme.accent) } }
+        }
+        .buttonStyle(.plain)
+        .opacity(quickMenu == nil || lit ? 1 : 0)
+        .anchorPreference(key: QuickMenuAnchors.self, value: .bounds) { [kind: $0] }
+        .accessibilityLabel(label)
+    }
+
+    @ViewBuilder
+    private func quickMenuLayer(_ anchors: [QuickMenuKind: Anchor<CGRect>]) -> some View {
+        if let kind = quickMenu, let anchor = anchors[kind] {
+            GeometryReader { geo in
+                PlayerQuickMenu(
+                    title: kind.title,
+                    options: quickOptions(kind),
+                    settings: quickSettings(kind),
+                    button: geo[anchor],
+                    onClose: { closeQuickMenu() }
+                )
+            }
+            .transition(.opacity)
+        }
+    }
+
+    private func closeQuickMenu() {
+        withAnimation(.easeOut(duration: 0.15)) { quickMenu = nil }
+        scheduleHide()
+    }
+
+    private func quickSettings(_ kind: QuickMenuKind) -> (label: String, action: () -> Void)? {
+        switch kind {
+        case .audio: return ("Audio settings", { open(.audio) })
+        case .subtitles: return ("Subtitle settings", { open(.subtitles) })
+        case .quality, .speed: return nil
+        }
+    }
+
+    private func quickOptions(_ kind: QuickMenuKind) -> [QuickOption] {
+        switch kind {
+        case .audio:
+            return model.audioTracks.map { track in
+                QuickOption(id: track.id, label: track.name, selected: model.currentAudioId == track.id) {
+                    model.selectAudio(track.id)
                 }
             }
-        } label: {
-            PlayerGlyph("speed")
+        case .subtitles:
+            // Off is a row here as well as in the panel: turning them off is
+            // half of what this button is opened for.
+            return [QuickOption(id: -1, label: "Off", selected: model.currentSubtitleId < 0) {
+                model.selectSubtitle(-1)
+            }] + model.subtitleTracks.map { track in
+                QuickOption(id: track.id, label: track.name, selected: model.currentSubtitleId == track.id) {
+                    model.selectSubtitle(track.id)
+                }
+            }
+        case .quality:
+            return model.qualities.enumerated().map { index, quality in
+                QuickOption(
+                    id: index,
+                    label: quality.label,
+                    detail: quality.detail(durationSeconds: model.totalSeconds),
+                    selected: model.currentQualityId == quality.id
+                ) { model.selectQuality(quality) }
+            }
+        case .speed:
+            return speeds.enumerated().map { index, speed in
+                QuickOption(
+                    id: index,
+                    label: String(format: "%g×", Double(speed)),
+                    selected: model.rate == speed
+                ) { model.setRate(speed) }
+            }
         }
-        .menuOrder(.fixed)
-        .holdsControls(holdForMenu)
-        .accessibilityLabel("Playback speed")
     }
 
     /// The same speeds as Android, as far as this video goes. One set elsewhere,
@@ -1050,29 +1122,6 @@ struct PlayerView<Model: PlayerEngine>: View {
     private var speeds: [Float] {
         let offered: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4]
         return Set(offered.filter { $0 <= model.maxRate } + [model.rate]).sorted()
-    }
-
-    /// Only the list: there is nothing about quality to set up.
-    private var qualityQuick: some View {
-        Menu {
-            Section("Quality") {
-                ForEach(model.qualities) { quality in
-                    Button {
-                        model.selectQuality(quality); scheduleHide()
-                    } label: {
-                        tick(
-                            quality.detailLabel(durationSeconds: model.totalSeconds),
-                            model.currentQualityId == quality.id
-                        )
-                    }
-                }
-            }
-        } label: {
-            PlayerGlyph("quality")
-        }
-        .menuOrder(.fixed)
-        .holdsControls(holdForMenu)
-        .accessibilityLabel("Quality")
     }
 
     // MARK: lock overlay
@@ -1132,89 +1181,6 @@ struct PlayerView<Model: PlayerEngine>: View {
         .padding(24)
     }
 
-    /// A menu row that carries a tick when it is the current choice.
-    ///
-    /// Replaces `Label(title, systemImage: on ? "checkmark" : "")`. An empty
-    /// symbol name is not "draw no symbol" — it is a symbol that fails to
-    /// resolve, logged every time the menu is built, and it leaves the row's
-    /// text out of line with the ticked ones beside it.
-    @ViewBuilder
-    private func tick(_ title: String, _ on: Bool) -> some View {
-        if on {
-            Label(title, systemImage: "checkmark")
-        } else {
-            Text(title)
-        }
-    }
-
-    // MARK: audio and subtitle menus
-
-    /// Audio: a way through to everything about it, then the track list.
-    ///
-    /// Flat, deliberately. This menu used to carry submenus for delay, boost
-    /// and preferred language, and SwiftUI rebuilds a nested `Menu` whenever
-    /// the parent's body runs — which here is several times a second, because
-    /// the engine publishes a new position on every time observation. Two
-    /// platters ended up drawn over each other. A row that opens a panel costs
-    /// nothing and cannot flicker.
-    private var audioQuick: some View {
-        Menu {
-            Section {
-                Button { open(.audio) } label: { menuLabel("Audio settings", "settings") }
-            }
-            Section("Audio track") {
-                if model.audioTracks.isEmpty {
-                    Text("No audio tracks")
-                }
-                ForEach(model.audioTracks) { t in
-                    Button {
-                        model.selectAudio(t.id); scheduleHide()
-                    } label: {
-                        tick(t.name, model.currentAudioId == t.id)
-                    }
-                }
-            }
-        } label: {
-            PlayerGlyph("audio_track")
-        }
-        .menuOrder(.fixed)
-        .holdsControls(holdForMenu)
-        .accessibilityLabel("Audio")
-    }
-
-    /// Subtitles, same shape. Off is a row here as well as in the panel: turning
-    /// them off is half of what this button is opened for.
-    private var subtitleQuick: some View {
-        Menu {
-            Section {
-                Button { open(.subtitles) } label: { menuLabel("Subtitle settings", "settings") }
-            }
-            Section("Subtitle track") {
-                if model.subtitleTracks.isEmpty {
-                    Text("No subtitles")
-                } else {
-                    Button {
-                        model.selectSubtitle(-1); scheduleHide()
-                    } label: {
-                        tick("Off", model.currentSubtitleId < 0)
-                    }
-                }
-                ForEach(model.subtitleTracks) { t in
-                    Button {
-                        model.selectSubtitle(t.id); scheduleHide()
-                    } label: {
-                        tick(t.name, model.currentSubtitleId == t.id)
-                    }
-                }
-            }
-        } label: {
-            PlayerGlyph("subtitle_track")
-        }
-        .menuOrder(.fixed)
-        .holdsControls(holdForMenu)
-        .accessibilityLabel("Subtitles")
-    }
-
     // MARK: actions
 
     /// Opens a panel. The controls go: it stands where they were. The video
@@ -1222,6 +1188,7 @@ struct PlayerView<Model: PlayerEngine>: View {
     private func open(_ kind: PlayerPanelKind) {
         withAnimation { showControls = false }
         hideAt = nil
+        quickMenu = nil
         panel = kind
         if model.isPlaying {
             pausedAtLiveEdge = model.isLive && model.isAtLiveEdge
@@ -1455,7 +1422,8 @@ struct PlayerView<Model: PlayerEngine>: View {
                     }
                     continue
                 }
-                if showControls, let d = hideAt, now >= d {
+                // An open menu holds them for as long as it is read.
+                if showControls, quickMenu == nil, let d = hideAt, now >= d {
                     withAnimation { showControls = false }
                     hideAt = nil
                 }

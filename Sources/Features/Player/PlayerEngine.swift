@@ -28,16 +28,14 @@ struct PlayerQuality: Identifiable, Hashable {
 
     static let auto = PlayerQuality(id: "auto", label: "Auto", url: nil)
 
-    /// The menu's row: "1080p · 5.2 Mbps (~1.2 GB)", as Android writes it.
-    func detailLabel(durationSeconds: Double) -> String {
+    /// The quieter half of the menu's row: "5.2 Mbps · ~1.2 GB", as much of it
+    /// as is known.
+    func detail(durationSeconds: Double) -> String {
         let rate = averageBandwidth > 0 ? averageBandwidth : bandwidth
-        var text = label
-        if url != nil, rate > 0 {
-            text += String(format: " · %.1f Mbps", Double(rate) / 1_000_000)
-        }
+        guard url != nil, rate > 0 else { return "" }
+        let speed = String(format: "%.1f Mbps", Double(rate) / 1_000_000)
         let size = sizeEstimate(durationSeconds: durationSeconds)
-        if !size.isEmpty { text += " (" + size + ")" }
-        return text
+        return size.isEmpty ? speed : speed + "  ·  " + size
     }
 
     /// Rough download size at this bitrate, matching Android's
