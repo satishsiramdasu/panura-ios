@@ -104,7 +104,6 @@ final class NetworkBrowser: NSObject, ObservableObject {
     /// Enters a directory from the listing.
     func enter(_ entry: Entry) {
         guard entry.isDirectory else { return }
-        adOnLoad = false
         levels.append(Level(name: entry.name, url: entry.url))
         load(entry.url)
     }

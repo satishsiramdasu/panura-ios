@@ -97,10 +97,7 @@ struct IPTVView: View {
     /// **It was a glyph, and a glyph was wrong for it.** A circular arrow in a
     /// row of circular-arrow glyphs means "reload this screen", which is
     /// roughly free and reads as such. This one fetches somebody else's
-    /// catalogue again, resets a 24-hour clock and may play an ad for the
-    /// privilege — the only action on this screen with a cost. Naming it is
-    /// also what the rewarded format asks for: the reward has to be legible
-    /// before the ad, and "Refresh" is the reward.
+    /// catalogue again and resets a 24-hour clock, so it is named.
     ///
     /// Soft-filled rather than accent-filled: a solid accent capsule in a
     /// header outshouts the server's own name, which is the thing somebody
@@ -120,7 +117,6 @@ struct IPTVView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(adDueForRefresh ? "Refresh, plays a short ad first" : "Refresh")
     }
 
     /// What this server holds, and when the subscription runs out.
