@@ -205,9 +205,8 @@ struct CastToolbarButton: View {
 /// The SDK's own dialog is gone: it was a sheet, a screen, a button and then a
 /// dialog to reach a device this card can name itself.
 ///
-/// Nothing is scanned until asked. Discovery is a live multicast on the local
-/// network, and someone opening this to reach their Panura TV has no reason to
-/// pay for a Chromecast sweep.
+/// It looks for televisions as soon as it is up, and stops when it closes: the
+/// list is what somebody opened this for.
 /// **Centred, not anchored to the cast mark.** It used to hang off that mark
 /// with an arrow, like the browser's site panel — and the two are not the same
 /// kind of thing. The site panel is *about* the button it hangs from: it says
@@ -224,10 +223,13 @@ struct CastToolbarButton: View {
 struct CastDevicesView: View {
     @EnvironmentObject private var cast: CastManager
     @ObservedObject private var panura = PanuraCastManager.shared
-    /// Scanning starts on a tap, never on arrival. Discovery is a live multicast
-    /// on the local network, and someone opening this to reach their Panura TV
-    /// has no reason to pay for a Chromecast sweep.
-    @State private var scanned = false
+    @ObservedObject private var flow = CastFlow.shared
+    /// A television that is on answers within seconds. After this long the
+    /// panel says there is none, and goes on listening.
+    private static let patience: UInt64 = 10_000_000_000
+    @State private var searching = true
+    @State private var search = 0
+    private var connected: Bool { cast.isConnected || panura.isTVConnected }
 
     @ObservedObject private var picker = CastPicker.shared
     /// The web browser row, opened. From the start when a code came with a
@@ -284,6 +286,14 @@ struct CastDevicesView: View {
                 }
             }
         }
+        .task(id: "\(search) \(connected)") {
+            cast.stopDiscovery()
+            guard !connected else { return }
+            searching = true
+            cast.startDiscovery()
+            try? await Task.sleep(nanoseconds: Self.patience)
+            if !Task.isCancelled { searching = false }
+        }
         // A link that arrived with the panel already up.
         .onChange(of: picker.webCode) { arrived in
             guard let arrived else { return }
@@ -324,8 +334,18 @@ struct CastDevicesView: View {
                     PanuraTheme.accent.opacity(0.16),
                     in: RoundedRectangle(cornerRadius: 11)
                 )
-            Text(cast.isConnected || panura.isTVConnected ? "Connected" : "Cast to TV")
-                .font(.headline)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(connected ? "Connected" : "Cast to TV")
+                    .font(.headline)
+                if !connected, !flow.queue.isEmpty {
+                    Text(flow.queue.count == 1
+                        ? "Choose a screen for the video in your queue"
+                        : "Choose a screen for the \(flow.queue.count) videos in your queue")
+                        .font(.caption)
+                        .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 18)
@@ -370,15 +390,10 @@ struct CastDevicesView: View {
 
             sectionLabel("NETWORK DEVICES", icon: "wifi")
 
-            if !scanned {
-                wideButton("Scan for devices", icon: "antenna.radiowaves.left.and.right") {
-                    scanned = true
-                    cast.startDiscovery()
-                }
-            } else if cast.devices.isEmpty {
+            if cast.devices.isEmpty {
                 scanStatus
-                if !cast.isScanning {
-                    wideButton("Scan again", icon: "arrow.clockwise") { cast.startDiscovery() }
+                if !searching {
+                    wideButton("Scan again", icon: "arrow.clockwise") { search += 1 }
                     // A refused Local Network permission is indistinguishable
                     // from an empty network: iOS gives no API to read the
                     // setting, and it shows the alert once per install - so
@@ -392,7 +407,7 @@ struct CastDevicesView: View {
                     }
                 }
             } else {
-                ForEach(cast.devices) { device in
+                ForEach(cast.devices.filter { isLast($0) } + cast.devices.filter { !isLast($0) }) { device in
                     deviceCard(
                         title: device.name,
                         subtitle: chromecastSubtitle(device),
@@ -414,7 +429,9 @@ struct CastDevicesView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                wideButton("Scan again", icon: "arrow.clockwise") { cast.startDiscovery() }
+                if !searching {
+                    wideButton("Scan again", icon: "arrow.clockwise") { search += 1 }
+                }
             }
 
             sectionLabel("ANY OTHER SCREEN", icon: "globe").id(Self.webSection)
@@ -576,7 +593,7 @@ struct CastDevicesView: View {
 
     private var scanStatus: some View {
         VStack(spacing: 10) {
-            if cast.isScanning {
+            if searching {
                 // Something to watch while nothing is happening. A scan takes
                 // seconds and a still label reads as a screen that has hung.
                 ScanPulse()
@@ -586,7 +603,7 @@ struct CastDevicesView: View {
                     .foregroundStyle(PanuraTheme.onSurfaceVariant)
                     .frame(height: 54)
             }
-            Text(cast.isScanning ? "Looking for TVs…" : "Nothing found on this network")
+            Text(searching ? "Looking for TVs…" : "Nothing found on this network")
                 .font(.footnote)
                 .foregroundStyle(PanuraTheme.onSurfaceVariant)
         }
@@ -607,11 +624,14 @@ struct CastDevicesView: View {
     /// again — "VU TV", under "VU TV" — which tells nobody anything. The line
     /// is for the protocol, which is the fact that decides what will play.
     private func chromecastSubtitle(_ device: CastManager.CastDevice) -> String {
+        let used = isLast(device) ? " · Last used" : ""
         guard let model = device.model, !model.isEmpty,
               model.caseInsensitiveCompare(device.name) != .orderedSame
-        else { return "Chromecast" }
-        return "Chromecast · " + model
+        else { return "Chromecast" + used }
+        return "Chromecast · " + model + used
     }
+
+    private func isLast(_ device: CastManager.CastDevice) -> Bool { device.id == cast.lastDevice }
 
     // MARK: connected
 
@@ -648,12 +668,22 @@ struct CastDevicesView: View {
                     CastPicker.shared.openControls()
                 }
             } else {
-                notice(
-                    panura.needsTap
-                        ? "Press OK, click or tap on the screen to start."
-                        : "Ready — play a video to send it over.",
-                    tone: .good
-                )
+                if panura.needsTap || flow.queue.isEmpty {
+                    notice(
+                        panura.needsTap
+                            ? "Press OK, click or tap on the screen to start."
+                            : "Ready — play a video to send it over.",
+                        tone: .good
+                    )
+                }
+                if !flow.queue.isEmpty {
+                    wideButton("Play queue", icon: "play.fill") {
+                        flow.advance()
+                        CastPicker.shared.openControls()
+                    }
+                    // It keeps a margin of its own for the full-width remote.
+                    CastQueueInline().padding(.horizontal, -22)
+                }
             }
 
             // Disconnect ends whichever path is actually up. It used to call
@@ -664,7 +694,6 @@ struct CastDevicesView: View {
                 Button {
                     if cast.isConnected { cast.endSession() }
                     if panura.isTVConnected || panura.isAdvertising { panura.stop() }
-                    scanned = false
                 } label: {
                     Text("Disconnect")
                         .font(.subheadline.weight(.semibold))

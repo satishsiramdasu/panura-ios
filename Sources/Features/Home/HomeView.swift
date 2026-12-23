@@ -285,14 +285,7 @@ struct HomeView: View {
 
     private func open(_ source: IPTVSource) {
         onOpenSection(.ftp)
-        Task {
-            await iptv.load(source)
-            // After the listing, never in front of it, and only when it
-            // loaded (docs/ads.md §5).
-            if iptv.failure == nil, iptv.hasListing {
-                AdManager.shared.showInterstitial(.servers)
-            }
-        }
+        Task { await iptv.load(source) }
     }
 
     private func sourceCard(

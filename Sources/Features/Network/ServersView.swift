@@ -31,6 +31,8 @@ struct ServersView: View {
     @State private var editingPassword = ""
     @State private var editingServer: NetworkServer?
     @State private var serverPassword = ""
+    /// When what is open first had something in it to look at.
+    @State private var listedSince: Date?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -55,7 +57,15 @@ struct ServersView: View {
         .background(PanuraTheme.background)
         // Sources are opened from Home, so a source that closes itself goes back there.
         .onChange(of: iptv.open != nil || !browser.levels.isEmpty) { isOpen in
-            if !isOpen { onClose?() }
+            if !isOpen {
+                onClose?()
+                AdManager.shared.sectionClosed(since: listedSince)
+            }
+            listedSince = nil
+        }
+        // Walking into a folder empties the list for a moment: still one visit.
+        .onChange(of: iptv.hasListing || !browser.entries.isEmpty) { listed in
+            if listed, listedSince == nil { listedSince = Date() }
         }
         .sheet(item: $editingSource) { source in
             IPTVSourceForm(

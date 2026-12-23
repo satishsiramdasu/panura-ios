@@ -37,6 +37,8 @@ enum StreamProbe {
         var fileSize: String?
         /// "1h 52m", "Live", or nil when unknown.
         var duration: String?
+        /// The same as a number; nil for a live stream too.
+        var seconds: Double?
         /// `Adaptive` for a master playlist, `Single` for a media-only one,
         /// nil for anything that is not HLS.
         var hlsType: String?
@@ -60,6 +62,16 @@ enum StreamProbe {
             let parts = resolution.split(whereSeparator: { $0 == "×" || $0 == "x" })
             guard parts.count == 2, let h = Int(parts[1]) else { return nil }
             return "\(h)p"
+        }
+
+        /// This, with what it leaves open taken from `other`.
+        func filled(from other: Result?) -> Result {
+            guard let other else { return self }
+            return Result(
+                resolution: resolution ?? other.resolution, fileSize: fileSize ?? other.fileSize,
+                duration: duration ?? other.duration, seconds: seconds ?? other.seconds,
+                hlsType: hlsType ?? other.hlsType
+            )
         }
     }
 
@@ -152,6 +164,10 @@ enum StreamProbe {
         return http.statusCode < 400
     }
 
+    /// Enough to say what a playlist is, and enough for the whole of a long one.
+    private static let headLimit = 65_536
+    private static let mediaLimit = 2_000_000
+
     /// Probes `url`, replaying the headers the browser captured for it.
     ///
     /// `ruleMatched` streams are NOT read: a single-use-token host spends its
@@ -174,7 +190,7 @@ enum StreamProbe {
         }
 
         if isHLS {
-            guard let (status, body) = await get(url, headers: headers, byteLimit: 65_536) else {
+            guard let (status, body) = await get(url, headers: headers, byteLimit: headLimit) else {
                 return Outcome(active: true)   // a network error proves nothing
             }
             guard (200..<300).contains(status) else { return Outcome(active: looksLikeHlsFile) }
@@ -189,12 +205,14 @@ enum StreamProbe {
             // ladder times that.
             var duration: String?
             var size: String?
+            var running: Double?
             if isMaster {
                 let rungs = variants(in: text, base: url)
                 if let top = rungs.max(by: { $0.bps < $1.bps }),
-                   let (status, media) = await get(top.url, headers: headers, byteLimit: 2_000_000),
+                   let (status, media) = await get(top.url, headers: headers, byteLimit: mediaLimit),
                    (200..<300).contains(status), media.hasPrefix("#EXTM3U") {
                     let seconds = playlistSeconds(media)
+                    running = seconds
                     duration = formatDuration(media, seconds: seconds)
                     let rates = rungs.map(\.bps).filter { $0 > 0 }
                     if let seconds, seconds > 0, let lo = rates.min(), let hi = rates.max() {
@@ -202,7 +220,14 @@ enum StreamProbe {
                     }
                 }
             } else {
-                duration = formatDuration(text, seconds: playlistSeconds(text))
+                // A film in one quality lists every segment here, which runs past
+                // the first read. Cut short it has no end, and read as "Live".
+                var media = text
+                if body.utf8.count >= headLimit,
+                   let (status, whole) = await get(url, headers: headers, byteLimit: mediaLimit),
+                   (200..<300).contains(status) { media = whole }
+                running = playlistSeconds(media)
+                duration = formatDuration(media, seconds: running)
             }
             return Outcome(
                 active: true,
@@ -210,6 +235,7 @@ enum StreamProbe {
                     resolution: bestResolution(in: text),
                     fileSize: size,
                     duration: duration,
+                    seconds: running,
                     hlsType: isMaster ? "Adaptive" : "Single"
                 )
             )

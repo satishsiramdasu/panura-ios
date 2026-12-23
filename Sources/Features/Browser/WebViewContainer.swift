@@ -488,6 +488,7 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation nav: WKNavigation!) {
             model.isLoading = true
+            if nav !== errorPage { model.failedPage = nil }
             lastRouteKey = nil
             // The icon belongs to the page being left, like the findings do.
             model.faviconURL = nil
@@ -501,6 +502,7 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish nav: WKNavigation!) {
             model.isLoading = false
+            if nav !== errorPage { openedPage = webView.url?.absoluteString }
             model.currentURL = webView.url
             webView.scrollView.refreshControl?.endRefreshing()
         }
@@ -546,8 +548,16 @@ struct WebViewContainer: UIViewRepresentable {
                 ?? webView.url?.absoluteString ?? ""
             let (code, title, detail) = Self.describe(ns)
             let html = Self.errorPageHTML(code: code, title: title, detail: detail, url: failed)
-            webView.loadHTMLString(html, baseURL: URL(string: failed))
+            let url = URL(string: failed)
+            if let url {
+                model.failedPage = BrowserModel.FailedPage(url: url, wasOpen: failed == openedPage)
+            }
+            errorPage = webView.loadHTMLString(html, baseURL: url)
         }
+
+        /// The load that put our failure page up, and the last page that opened.
+        private var errorPage: WKNavigation?
+        private var openedPage: String?
 
         /// The three lines the page shows. Deliberately plain — "no internet"
         /// and "this host does not exist" are different problems with different

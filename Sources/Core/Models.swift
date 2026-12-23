@@ -172,8 +172,9 @@ struct ExtractedVideo: Identifiable, Hashable {
 }
 
 extension Array where Element == ExtractedVideo {
-    /// List order: reachable streams first, best resolution first inside that,
-    /// dead ones last. Stable, so equal-ranked rows keep detection order.
+    /// List order: reachable streams first, adverts and previews after the real
+    /// thing (see `extras`), best resolution first inside that, dead ones last.
+    /// Stable, so equal-ranked rows keep detection order.
     ///
     /// `.skipped` is an embed page rather than a probed stream — no resolution
     /// to compare, but nothing says it is dead either, so it sits below
@@ -187,9 +188,12 @@ extension Array where Element == ExtractedVideo {
             case .inactive: return 3
             }
         }
+        let extras = self.extras()
         return enumerated().sorted { a, b in
             let (ra, rb) = (rank(a.element), rank(b.element))
             if ra != rb { return ra < rb }
+            let (xa, xb) = (extras.contains(a.element.id), extras.contains(b.element.id))
+            if xa != xb { return xb }
             let (pa, pb) = (a.element.probeResult?.pixels ?? 0, b.element.probeResult?.pixels ?? 0)
             if pa != pb { return pa > pb }
             return a.offset < b.offset

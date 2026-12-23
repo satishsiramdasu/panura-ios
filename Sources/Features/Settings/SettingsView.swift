@@ -118,7 +118,7 @@ struct SettingsView: View {
 
                     PreferenceLink(
                         title: "Playback",
-                        description: "Resume, background play, speed",
+                        description: "Resume, next episode, background play, speed",
                         icon: "play.circle",
                         value: SettingsScreen.playback
                     )
@@ -234,7 +234,7 @@ struct SettingsView: View {
     /// too.
     private func reset() {
         let keys = [
-            "background_play", "resume_playback", "skip_interval", "default_playback_speed",
+            "background_play", "resume_playback", Autoplay.key, "skip_interval", "default_playback_speed",
             "subtitle_size", "subtitle_color", "subtitle_background", "subtitle_bold",
             "subtitle_outline", "subtitle_font", "subtitle_encoding",
             "subtitle_embedded_styles", "preferred_subtitle_language",
@@ -260,6 +260,8 @@ struct PlaybackPreferencesView: View {
     @AppStorage("background_play") private var backgroundPlay = false
     /// Read by both players — resume each video from where it was left.
     @AppStorage("resume_playback") private var resumePlayback = true
+    /// Next episode by itself at the end of one.
+    @AppStorage(Autoplay.key) private var autoplay = true
     /// Which engine plays. Auto picks per video; the other two force one.
     @AppStorage(PlayerEngineKind.defaultsKey)
     private var playerEngine: String = PlayerEngineKind.auto.rawValue
@@ -280,6 +282,12 @@ struct PlaybackPreferencesView: View {
                     description: "Start each video where you left it",
                     icon: "arrow.clockwise",
                     isOn: $resumePlayback
+                )
+                PreferenceToggle(
+                    title: "Autoplay",
+                    description: "Go on to the next episode of a show",
+                    icon: "forward.end",
+                    isOn: $autoplay
                 )
             } header: {
                 Text("Playback")

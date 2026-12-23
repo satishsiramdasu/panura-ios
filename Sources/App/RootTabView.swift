@@ -96,6 +96,8 @@ struct RootTabView: View {
     @State private var showClearData = false
     /// Downloads, opened from the header as a sheet.
     @State private var showDownloads = false
+    /// When this device's videos were opened, while they are.
+    @State private var videosSince: Date?
     /// Media Servers: its own page over the app, like Downloads.
     @State private var showServers = false
 
@@ -107,6 +109,8 @@ struct RootTabView: View {
         // `select` so it is also right on launch and after a deep link.
         .onChange(of: selection) { destination in
             chrome.destinationChanged(to: destination)
+            if destination == .home { AdManager.shared.sectionClosed(since: videosSince) }
+            videosSince = destination == .videos ? Date() : nil
         }
         .onAppear { chrome.destinationChanged(to: selection) }
         // One bottom edge for everything in the stack — the screen's, not the

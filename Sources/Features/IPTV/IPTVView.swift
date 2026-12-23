@@ -211,12 +211,6 @@ struct IPTVView: View {
             }
             .buttonStyle(.plain)
             .disabled(refreshing)
-
-            if adDueForRefresh {
-                Text("A short ad plays first.")
-                    .font(.caption2)
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 28)
@@ -233,43 +227,12 @@ struct IPTVView: View {
         """
     }
 
-    /// Whether pressing Refresh right now will play an ad.
-    private var adDueForRefresh: Bool {
-        guard let source = store.open else { return false }
-        return ServerRefresh.hasLoadedOnce(source.id) && AdPolicy.allows(.servers)
-    }
-
-    /// Refreshes, with the ad in front of it when one is due.
-    ///
-    /// `granted` comes back true when no ad could be shown at all — no fill,
-    /// offline, ads off, nothing configured. **That is what keeps a wall from
-    /// becoming a lock**: the refresh is the point and the ad is best effort,
-    /// so an ad network having a bad minute can never leave somebody staring
-    /// at a screen with one button that does not work.
-    ///
-    /// False means they opened the ad and closed it early. Nothing happens and
-    /// nothing is taken; the button is still there.
     private func refresh() {
         guard !refreshing else { return }
         refreshing = true
-        // **The hour is not read here.** It was, and that was the bug: this
-        // asked whether an hour had passed since the last refresh, while a
-        // refresh stamps that very clock — so refreshing more than once an
-        // hour reset the thing it was waiting for, and the ad never came.
-        //
-        // `showRewarded` owns the question instead. It gates on
-        // `AdPolicy.servers`, which runs from the last ad *shown*: the hour
-        // after an ad is unlimited free refreshes, which is the rule as
-        // agreed, and the hour can actually run out because pressing Refresh
-        // does not touch it.
-        // Refresh first, ad after — and only when the listing actually came
-        // back (docs/ads.md §5). The shared clock decides whether one is due.
         Task {
             await store.refresh()
             refreshing = false
-            if store.failure == nil, store.hasListing {
-                AdManager.shared.showInterstitial(.servers)
-            }
         }
     }
 

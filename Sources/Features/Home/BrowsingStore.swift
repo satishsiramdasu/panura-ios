@@ -471,12 +471,8 @@ final class BrowsingStore: ObservableObject {
 
     /// One tile per site, most-visited first; ties broken by recency so a fresh
     /// install still ranks. Drawn from the host tally, not from history — that
-    /// is the whole point of keeping the two apart.
-    var mostVisited: [SiteEntry] {
-        hostVisits
-            .sorted { $0.visits == $1.visits ? $0.lastVisit > $1.lastVisit : $0.visits > $1.visits }
-            .map(\.asEntry)
-    }
+    /// is the whole point of keeping the two apart. See `MostVisited`.
+    var mostVisited: [SiteEntry] { MostVisited.sites(hostVisits).map(\.asEntry) }
 
     /// Per-page, newest first — the address bar wants the actual page you were
     /// on, not the site it belonged to.
@@ -631,6 +627,22 @@ final class BrowsingStore: ObservableObject {
         bumpHost(rawHost, title: title, isRoot: url.path.isEmpty || url.path == "/", counts: !isRestatement)
     }
 
+    /// A site that could not be reached is not a visit. Its address was written
+    /// down when the page began to load, before anybody knew.
+    func visitFailed(url: URL) {
+        let key = url.absoluteString
+        guard key == lastRecordedURL else { return }
+        lastRecordedURL = nil
+        if let i = history.firstIndex(where: { $0.url == key }) {
+            if history[i].visits > 1 { history[i].visits -= 1 } else { history.remove(at: i) }
+            persistHistory()
+        }
+        if let host = url.host.map(MostVisited.bare), let i = hostVisits.firstIndex(where: { $0.host == host }) {
+            if hostVisits[i].visits > 1 { hostVisits[i].visits -= 1 } else { hostVisits.remove(at: i) }
+            persistHostVisits()
+        }
+    }
+
     /// Gives a history row the page's artwork once the page reports it, so
     /// Continue browsing shows the page rather than the site's icon.
     func recordPoster(url: URL, poster: URL?, alternate: URL?) {
@@ -670,13 +682,14 @@ final class BrowsingStore: ObservableObject {
     /// tile names a site, not the last thing you opened on it. A deep page's
     /// title is still better than nothing, so it fills a placeholder.
     private func bumpHost(_ rawHost: String, title: String, isRoot: Bool, counts: Bool) {
-        let host = rawHost.hasPrefix("www.") ? String(rawHost.dropFirst(4)) : rawHost
+        let host = MostVisited.bare(rawHost)
         guard !host.isEmpty else { return }
 
         if let i = hostVisits.firstIndex(where: { $0.host == host }) {
             if counts { hostVisits[i].visits += 1 }
             hostVisits[i].lastVisit = Date()
-            if !title.isEmpty, title != host, isRoot || hostVisits[i].label == host {
+            if !title.isEmpty, title != host,
+               isRoot || hostVisits[i].label == host || MostVisited.isFailedTitle(hostVisits[i].label) {
                 hostVisits[i].label = title
             }
         } else {
@@ -703,7 +716,8 @@ final class BrowsingStore: ObservableObject {
     }
 
     func removeHostVisit(host: String) {
-        hostVisits.removeAll { $0.host == host }
+        // Its phone twin counts towards the same tile, and would bring it back.
+        hostVisits.removeAll { MostVisited.site($0.host) == MostVisited.site(host) }
         persistHostVisits()
     }
 

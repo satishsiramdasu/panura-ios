@@ -12,6 +12,15 @@ final class BrowserModel: ObservableObject {
         didSet { BrowserSession.shared.pageChanged(to: currentURL) }
     }
     @Published var pageTitle = ""
+    /// The page that would not load, until another one does. Our own page is
+    /// shown at its address, and must not be kept as a visit to it.
+    @Published var failedPage: FailedPage?
+
+    struct FailedPage: Equatable {
+        let url: URL
+        /// It was open before: a reload failed, and the visit itself was real.
+        let wasOpen: Bool
+    }
     /// The current page's own icon, reported by `FaviconScript`.
     ///
     /// Cleared the moment a navigation starts, so the pill never shows the
@@ -171,6 +180,7 @@ final class BrowserModel: ObservableObject {
     func clearFindings() {
         navigations += 1
         foundVideos.removeAll()
+        lookedAt.removeAll()
         foundSubtitles.removeAll()
         previewTrack = nil
         mediaSessionTitle = ""
@@ -313,8 +323,44 @@ final class BrowserModel: ObservableObject {
                     return
                 }
                 self.foundVideos[i].probeState = .active
-                self.foundVideos[i].probeResult = outcome.result
+                // The file may have been looked over while this was asking.
+                let known = self.foundVideos[i].probeResult
+                self.foundVideos[i].probeResult = outcome.result?.filled(from: known) ?? known
+                self.learnLengths()
             }
+        }
+    }
+
+    private var lookedAt: Set<ExtractedVideo.ID> = []
+
+    /// What tells a film from an advert, for plain files: a playlist's probe
+    /// already knows. Only when there is something to tell apart, and only for
+    /// the first few.
+    private func learnLengths() {
+        guard foundVideos.count > 1 else { return }
+        let unknown = foundVideos.filter {
+            $0.probeState == .active && $0.probeResult?.seconds == nil && !lookedAt.contains($0.id)
+        }
+        for video in unknown where lookedAt.count < 6 { lookUp(video) }
+    }
+
+    /// Reads a plain file's length, size and picture size into its row. A
+    /// rule-matched stream is never read: those hosts hand out single-use
+    /// tokens, and a look that spends one leaves the player with a 410. A
+    /// playlist has been read already, by the probe that made its row.
+    func lookUp(_ video: ExtractedVideo) {
+        guard !video.ruleMatched, !video.isHLS, StreamProbe.isDirectMedia(video.url),
+              lookedAt.insert(video.id).inserted
+        else { return }
+        Task { [weak self] in
+            guard case .video(let details) = await DirectLinkProbe.check(url: video.url, headers: video.headers),
+                  let self, let i = self.foundVideos.firstIndex(where: { $0.id == video.id })
+            else { return }
+            let looked = StreamProbe.Result(
+                resolution: details.resolution, fileSize: details.size,
+                duration: details.duration, seconds: details.seconds
+            )
+            self.foundVideos[i].probeResult = self.foundVideos[i].probeResult?.filled(from: looked) ?? looked
         }
     }
 
@@ -322,6 +368,7 @@ final class BrowserModel: ObservableObject {
     /// `.pending` so the bar says a check is running rather than showing stale
     /// numbers as if they were fresh.
     func refreshProbes() {
+        lookedAt.removeAll()
         for i in foundVideos.indices where foundVideos[i].probeState != .skipped {
             foundVideos[i].probeState = .pending
             foundVideos[i].probeResult = nil

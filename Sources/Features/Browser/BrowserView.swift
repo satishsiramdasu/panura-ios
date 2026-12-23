@@ -21,8 +21,6 @@ struct BrowserView: View {
     @State private var showFoundSheet = false
     /// The Save Offline sheet, while it is up.
     @State private var saveOptions: SaveOptions?
-    /// What the selected found row turned out to be, fetched when it is opened.
-    @State private var rowDetails: [UUID: DirectLinkProbe.Details] = [:]
     /// Whether this page's list has already been opened for the user.
     ///
     /// Once per page: a list that came back every time another stream turned
@@ -41,6 +39,9 @@ struct BrowserView: View {
     /// that then drops or outranks the row picked at that instant left the
     /// sheet with no row open, and so no buttons at all.
     @State private var rowChosenByUser = false
+    /// The rows as they stood when one was touched. From then on they stay
+    /// where they are, and what is new goes to the end.
+    @State private var rowOrder: [ExtractedVideo.ID] = []
     /// The cast picker, opened by a Cast tap with no TV connected. The video
     /// that asked for it waits here and goes as soon as one is.
     @ObservedObject private var castPicker = CastPicker.shared
@@ -164,6 +165,7 @@ struct BrowserView: View {
             if shown {
                 expandedVideo = nil
                 rowChosenByUser = false
+                rowOrder = []
                 offeredFoundSheet = true
             }
         }
@@ -172,6 +174,10 @@ struct BrowserView: View {
             // probes dead, or the page navigates. Nothing left to show, so it
             // closes; the found bar is the way back in.
             if count == 0 { showFoundSheet = false }
+            if !rowOrder.isEmpty {
+                let new = model.foundVideos.map(\.id).filter { !rowOrder.contains($0) }
+                rowOrder.append(contentsOf: new)
+            }
             offerFoundSheet()
         }
         // A new page's list is a new offer. A list that emptied on the same page
@@ -204,7 +210,9 @@ struct BrowserView: View {
             // name. The entry lands with the host as a placeholder and the
             // onChange below fills it in when the real title arrives.
             BrowserChrome.shared.url = url
-            if let url, url != WebViewContainer.startPage { store.recordVisit(url: url, title: "") }
+            if let url, url != WebViewContainer.startPage, url != model.failedPage?.url {
+                store.recordVisit(url: url, title: "")
+            }
             // A panel left open over a new page describes the wrong thing.
             showMenu = false
         }
@@ -217,9 +225,13 @@ struct BrowserView: View {
         }
         .onChange(of: model.pageTitle) { title in
             BrowserChrome.shared.title = title
-            if let url = model.currentURL, url != WebViewContainer.startPage, !title.isEmpty {
+            if let url = model.currentURL, url != WebViewContainer.startPage, !title.isEmpty,
+               url != model.failedPage?.url {
                 store.recordVisit(url: url, title: title)
             }
+        }
+        .onChange(of: model.failedPage) { failed in
+            if let failed, !failed.wasOpen { store.visitFailed(url: failed.url) }
         }
         .onChange(of: pendingAddress) { _ in consumePending() }
         .onChange(of: showMenu) { open in BrowserChrome.shared.menuOpen = open }
@@ -857,8 +869,7 @@ struct BrowserView: View {
     /// turned a list of four into a wall of eight buttons.
     /// The row with its buttons out: the user's pick while it still exists,
     /// otherwise the best stream there is.
-    private var openRow: ExtractedVideo.ID? {
-        let videos = model.orderedVideos
+    private func openRow(in videos: [ExtractedVideo]) -> ExtractedVideo.ID? {
         if rowChosenByUser {
             guard let expandedVideo else { return nil }
             if videos.contains(where: { $0.id == expandedVideo }) { return expandedVideo }
@@ -866,14 +877,22 @@ struct BrowserView: View {
         return videos.first?.id
     }
 
-    @ViewBuilder
-    private func foundSheetRow(_ video: ExtractedVideo) -> some View {
-        let open = openRow == video.id
+    private func note(
+        for video: ExtractedVideo, best: [ExtractedVideo], extras: Set<ExtractedVideo.ID>
+    ) -> FoundNote? {
+        guard best.count > 1, video.probeState == .active else { return nil }
+        if extras.contains(video.id) { return .extra }
+        return video.id == best.first?.id ? .best : nil
+    }
+
+    /// `note` says which one to pick, when there is a choice.
+    private func foundSheetRow(_ video: ExtractedVideo, open: Bool, note: FoundNote?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
                 var transaction = Transaction()
                 transaction.animation = .easeOut(duration: 0.18)
                 withTransaction(transaction) {
+                    if rowOrder.isEmpty { rowOrder = model.orderedVideos.map(\.id) }
                     rowChosenByUser = true
                     expandedVideo = open ? nil : video.id
                 }
@@ -894,6 +913,11 @@ struct BrowserView: View {
                         )
 
                     VStack(alignment: .leading, spacing: 5) {
+                        if let note {
+                            Text(note.rawValue)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(note == .best ? PanuraTheme.accent : PanuraTheme.onSurfaceVariant)
+                        }
                         Text(video.fileLabel)
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
@@ -917,31 +941,20 @@ struct BrowserView: View {
 
             if open {
                 // Looks the file over once the row is open; the answer lands in its badges.
-                Color.clear.frame(height: 0).task(id: video.id) { await loadDetails(video) }
+                Color.clear.frame(height: 0).onAppear { model.lookUp(video) }
                 HStack(spacing: 8) {
-                    Button {
+                    FoundAction("Play", icon: "play.fill", main: true) {
                         showFoundSheet = false
                         play(video)
-                    } label: {
-                        streamActionLabel("Play", icon: "play.fill", filled: true)
                     }
-                    .buttonStyle(.plain)
-
-                    Button {
+                    FoundAction(castLabel) {
                         showFoundSheet = false
                         castOrConnect(video)
-                    } label: {
-                        streamActionLabel(castLabel, filled: false) {
-                            CastMark(connected: castConnected)
-                                .frame(width: 18, height: 18)
-                        }
+                    } glyph: {
+                        CastMark(connected: castConnected).frame(width: 20, height: 20)
                     }
-                    .buttonStyle(.plain)
-
-                    Button { askToSave(video) } label: {
-                        streamActionLabel("Save", icon: "arrow.down.to.line", filled: false)
-                    }
-                    .buttonStyle(.plain)
+                    QueueAction(url: video.url) { model.playable(video) }
+                    FoundAction("Save", icon: "arrow.down.to.line") { askToSave(video) }
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -1059,16 +1072,14 @@ struct BrowserView: View {
                 badge(nil, systemImage: video.source.icon, label: video.source.label)
             }
             // Everything about the file in this one row: how good, how long,
-            // how big, how it is delivered. What the probe read comes first;
-            // what looking at the opened row added fills the gaps.
-            let looked = rowDetails[video.id]
-            if let tag = video.probeResult?.qualityTag ?? looked?.resolution.flatMap(Self.heightTag) {
+            // how big, how it is delivered.
+            if let tag = video.probeResult?.qualityTag {
                 badge(tag, tint: PanuraTheme.accent)
             }
-            if let length = video.probeResult?.duration ?? looked?.duration {
+            if let length = video.probeResult?.duration {
                 badge(length, systemImage: "clock")
             }
-            if let size = video.probeResult?.fileSize ?? looked?.size {
+            if let size = video.probeResult?.fileSize {
                 badge(size, systemImage: "externaldrive")
             }
             if let kind = deliveryLabel(video) {
@@ -1084,13 +1095,6 @@ struct BrowserView: View {
             }
             Spacer(minLength: 0)
         }
-    }
-
-    /// "1920×1080" → "1080p", the number streams are picked by.
-    private static func heightTag(_ resolution: String) -> String? {
-        let parts = resolution.split(whereSeparator: { $0 == "×" || $0 == "x" })
-        guard parts.count == 2, let h = Int(parts[1]) else { return nil }
-        return "\(h)p"
     }
 
     /// Adaptive or progressive — the one fact that decides whether a quality
@@ -1370,20 +1374,6 @@ struct BrowserView: View {
         }
     }
 
-
-
-    /// Only for the row that was opened, and only for a plain file. A rule-matched
-    /// stream is never read: those hosts hand out single-use tokens, and a look
-    /// that spends one leaves the player with a 410. A playlist has been read
-    /// already, by the probe that made its row.
-    private func loadDetails(_ video: ExtractedVideo) async {
-        guard rowDetails[video.id] == nil, !video.ruleMatched,
-              !isHLS(video), StreamProbe.isDirectMedia(video.url)
-        else { return }
-        if case .video(let details) = await DirectLinkProbe.check(url: video.url, headers: video.headers) {
-            rowDetails[video.id] = details
-        }
-    }
     /// Size, length, picture size and whether it can be skipped through — only
     /// the ones the check found out.
     @ViewBuilder
@@ -1391,17 +1381,11 @@ struct BrowserView: View {
         if case .ready(let d) = offer.state { factsBlock(d) }
     }
     // MARK: saving
-    private func isHLS(_ video: ExtractedVideo) -> Bool {
-        if video.probeResult?.hlsType != nil { return true }
-        if ["hls", "m3u8"].contains((video.contentType ?? "").lowercased()) { return true }
-        return video.url.absoluteString.lowercased().contains(".m3u8")
-    }
-
     /// Save was tapped. A plain file, or a stream with nothing to choose from,
     /// saves at once; a master with several rungs, other audio or subtitles
     /// opens the Save Offline sheet (Android's `HlsSaveDialog`).
     private func askToSave(_ video: ExtractedVideo) {
-        guard isHLS(video) else { save(video, url: video.url); return }
+        guard video.isHLS else { save(video, url: video.url); return }
         let item = model.playable(video)
         let title = video.fixedTitle ?? (model.pageTitle.isEmpty ? video.fileLabel : model.pageTitle)
         Task {
@@ -1457,7 +1441,7 @@ struct BrowserView: View {
             headers: item.headers,
             poster: model.posterURL?.absoluteString,
             posterAlt: model.posterFallbackURL?.absoluteString,
-            isHLS: isHLS(video),
+            isHLS: video.isHLS,
             resolution: resolution,
             audio: audio,
             subtitle: subtitle
@@ -1540,12 +1524,19 @@ struct BrowserView: View {
     /// actions in view — that grows as it is dragged or its list scrolled.
     /// Neutral throughout: flat grey cards, and only Play in colour.
     private var foundSheet: some View {
-        ScrollView {
+        let best = model.orderedVideos
+        let extras = best.extras()
+        let videos = rowOrder.isEmpty ? best : best.keeping(rowOrder)
+        let open = openRow(in: videos)
+        return ScrollView {
             VStack(spacing: 10) {
                 sheetHeader
                 countDivider
-                ForEach(model.orderedVideos) { video in
-                    foundSheetRow(video)
+                ForEach(videos) { video in
+                    foundSheetRow(
+                        video, open: open == video.id,
+                        note: note(for: video, best: best, extras: extras)
+                    )
                         .padding(12)
                         .background(
                             PanuraTheme.surfaceVariant,
@@ -1721,6 +1712,74 @@ struct BrowserView: View {
             Text("Dead").font(.caption2.weight(.medium)).foregroundStyle(PanuraTheme.error)
         case .skipped:
             Text("Page").font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// What a row says about itself when there is more than one to choose from.
+private enum FoundNote: String {
+    case best = "Best match"
+    case extra = "Ad or preview"
+}
+
+/// One of the open row's four actions; only Play carries colour. Four words do
+/// not fit side by side with their glyphs, so the glyph is above.
+private struct FoundAction<Glyph: View>: View {
+    private let title: String
+    private let main: Bool
+    private let action: () -> Void
+    private let glyph: Glyph
+
+    init(_ title: String, main: Bool = false, action: @escaping () -> Void, @ViewBuilder glyph: () -> Glyph) {
+        self.title = title
+        self.main = main
+        self.action = action
+        self.glyph = glyph()
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                glyph
+                    .foregroundStyle(main ? PanuraTheme.onAccent : PanuraTheme.accent)
+                    .frame(height: 20)
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .foregroundStyle(main ? PanuraTheme.onAccent : PanuraTheme.onSurface)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 56)
+            .background(
+                main ? PanuraTheme.accent : PanuraTheme.surfaceContainerHighest,
+                in: RoundedRectangle(cornerRadius: 12)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+extension FoundAction where Glyph == AnyView {
+    init(_ title: String, icon: String, main: Bool = false, action: @escaping () -> Void) {
+        self.init(title, main: main, action: action) {
+            AnyView(Image(systemName: icon).font(.system(size: 17, weight: .medium)))
+        }
+    }
+}
+
+/// Lines the video up for the TV, or takes it out again. Its own view, so the
+/// queue redraws this and not the browser.
+private struct QueueAction: View {
+    @ObservedObject private var flow = CastFlow.shared
+    let url: URL
+    let item: () -> MediaItem
+
+    var body: some View {
+        let waiting = flow.queue.first { $0.streamURL == url }
+        FoundAction(waiting == nil ? "Queue" : "Queued", icon: waiting == nil ? "plus" : "checkmark") {
+            if let waiting { flow.remove(waiting) } else { flow.lineUp(item()) }
         }
     }
 }

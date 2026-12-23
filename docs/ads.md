@@ -22,8 +22,7 @@ superseded below.*
 | Cast success | Interstitial | Receiver *confirmed* playing, within 15 s of the request | - |
 | Cast stop | Interstitial | Deliberate Stop / Disconnect | tier watch time of confirmed playback |
 | Download start | Interstitial | A download was successfully enqueued | - |
-| Server open | Interstitial | A server's listing **has loaded** after the person opened it | - |
-| Server refresh | Interstitial | A listing **has loaded** after a manual refresh | - |
+| Section closed | Interstitial | A playlist, a server or the device's own videos closed, back to Home | open 10 s with something in it |
 | Convert to share | **Rewarded** | Person asks to share a downloaded HLS video as MP4 | - |
 | Banner | Banner | Every screen except the player, cast controls included | 30 s refresh, set on the unit |
 
@@ -54,7 +53,7 @@ exact state each rule needs.
 |---|---|
 | App-open ad **on launch** | The highest-complaint format there is; it taxes launching the app, which is not a thing we built. An app-open ad on *returning* was added later on request, hedged — see §13. |
 | Interstitial per video | In-player next/previous walks the playlist without closing the screen, so an exit-triggered ad gives one ad per *session* rather than one between every pair of episodes. The gap length could never have fixed this: episodes run 25–40 min, so any gap worth having is already satisfied when one ends. |
-| Interstitial *before* a server listing | An ad between the tap and the thing asked for is an ad for waiting. The server ad (§5) shows only after the listing has loaded. |
+| Interstitial on *opening* a server | An ad between the tap and the thing asked for is an ad for waiting, and one laid over a listing that has just arrived is hardly better. The section ad (§5) waits until the section is closed. |
 | Mid-playback / mid-task interstitials | Accidental clicks, invalid-traffic flags, uninstalls. |
 | Ads on AirPlay | No AirPlay code was written — the system route picker does it. *"We only monetise what we worked and built."* |
 | Rewarded on showing cast controls | Considered, dropped. Replaced by the cast exit interstitial. |
@@ -139,31 +138,32 @@ and show from the controls screen's dismissal callback.
 
 ---
 
-## 5. Servers - open and refresh
+## 5. Closing a section
 
-*Replaces the rewarded refresh wall (1 h free / ad / 24 h expiry). There is no
-per-server clock and no wall any more.*
+*Revised 2026-12-23. Replaces the ad after opening or refreshing a server, which
+had itself replaced the rewarded refresh wall. Opening and refreshing show
+nothing now.*
 
-**Triggers:** a media server opened from the Servers list (playlist, Xtream,
-SMB share or DLNA device), and a refresh the person pressed (the refresh button
-inside a server, or Refresh on a server's card).
+**Triggers:** back to Home from a playlist or Xtream account, a file server
+(SMB, FTP, SFTP, NFS, DLNA) or the device's own videos.
 
-**After, never before.** The ad shows once the listing has *loaded*, never in
-front of it - an ad between the tap and the thing asked for is an ad for
-waiting. A load that fails shows nothing.
+**Leaving, never arriving.** The ad used to be laid over the listing somebody
+had just asked for. Closing is the pause between two things, which is where an
+interstitial belongs.
 
-**What is not an open:** walking into folders inside a server, and returning
-to a playlist that is already open (switching tabs and back). Saving a newly
-added server also opens it, but shows nothing - nobody adds a server to be
-shown an ad.
+**It has to have been a visit.** The section was open for 10 seconds with
+something in it. A look inside and straight back out is a change of mind, and a
+list that failed or came back empty never starts the clock.
 
-**Open and refresh share one unit and the shared clock**, so open-then-refresh
-is one ad, not two.
+**What is not closing:** walking into folders inside a server, and going to
+another tab with the section still open.
 
-Android: `IptvViewModel.loadedByUser` / `NetworkBrowserViewModel.loadedByUser`
-emit on the loaded listing; `ServersScreen` calls `AdManager.showForServer`.
-The unit created as "browser" serves this placement (unit ids cannot be
-renamed).
+All sections share one unit and the shared clock (§1).
+
+Android: `AdManager.showForSectionClosed`, called by `HomeScreen`. iOS:
+`AdManager.sectionClosed(since:)`, called by `ServersView` and `RootTabView`.
+The unit created as "browser" serves this placement on Android (unit ids cannot
+be renamed).
 
 ---
 
@@ -328,7 +328,7 @@ All of these are cleared by Clear Data - which is also the fastest way to test.
 | `Sources/Ads/AdManager.swift` | Loading and presenting. Slots, queue/flush, the banner view. |
 | `Sources/Ads/AdConsent.swift` | UMP consent gathering and the privacy-options form. |
 | `Sources/Ads/BannerStrip.swift` | The bottom inset and the long-lived banner host. |
-| `Sources/Ads/ServerRefresh.swift` | Per-server refresh clocks: free hour, ad due, 24-hour expiry. |
+| `Sources/Ads/ServerRefresh.swift` | When each playlist was last refreshed. No ad rule reads it any more. |
 
 Splitting policy from the SDK is deliberate: every rule about *whether* to show
 something reads in one screen, without Google's framework in the picture.

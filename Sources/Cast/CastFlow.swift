@@ -44,6 +44,7 @@ struct CastQueueItem: Identifiable, Equatable {
     }
 
     var isStream: Bool { if case .stream = payload { return true }; return false }
+    var streamURL: URL? { if case .stream(let media) = payload { return media.url }; return nil }
 }
 
 @MainActor
@@ -181,6 +182,16 @@ final class CastFlow: ObservableObject {
         showing = true
         let idle = !PanuraCastManager.shared.isCasting && !CastManager.shared.isCasting
         if startIfIdle, idle, !stage.isBusy { advance(auto: false) }
+    }
+
+    /// Adds one from a page to the end, and starts nothing: the page is still
+    /// being picked over. Several videos off one page all carry its title, so
+    /// the later ones are numbered.
+    func lineUp(_ media: MediaItem) {
+        let same = queue.filter { $0.title == media.title || $0.title.hasPrefix(media.title + " (") }.count
+        var media = media
+        if same > 0 { media.title += " (\(same + 1))" }
+        queue.append(Self.item(for: media))
     }
 
     /// Replaces what is on the TV with `items`, dropping anything still queued.

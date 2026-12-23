@@ -36,11 +36,9 @@ enum AdPolicy {
         /// controls appear. The best-placed ad in the app — the TV is
         /// handshaking anyway, so it costs no real time.
         case cast
-        /// A server's listing has loaded after the person opened it from the
-        /// Servers list, or after a refresh they pressed. An interstitial,
-        /// after the listing and never in front of it — an ad between the tap
-        /// and the thing asked for is an ad for waiting. It replaced the
-        /// rewarded refresh wall.
+        /// A playlist, a server or this device's own videos was closed, back
+        /// to Home. Never on the way in: an ad between the tap and the thing
+        /// asked for is an ad for waiting. See `AdManager.sectionClosed`.
         case servers
         /// A download was enqueued.
         case download

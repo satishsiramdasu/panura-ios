@@ -98,7 +98,6 @@ final class NetworkBrowser: NSObject, ObservableObject {
             return
         }
         levels = [Level(name: server.displayName, url: url)]
-        adOnLoad = true
         load(url)
     }
 
@@ -205,16 +204,8 @@ final class NetworkBrowser: NSObject, ObservableObject {
         }
         if entries.isEmpty {
             failure = "Nothing here that can be played."
-        } else if adOnLoad {
-            // A server opened from the list has loaded: the server ad, after
-            // the listing. Folders walked into inside it are not an open.
-            AdManager.shared.showInterstitial(.servers)
         }
-        adOnLoad = false
     }
-
-    /// Set by `open`, so only the first listing of a server earns the ad.
-    private var adOnLoad = false
 
     /// What the player is handed.
     ///

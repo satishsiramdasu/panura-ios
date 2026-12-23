@@ -276,6 +276,20 @@ final class AdManager: NSObject {
         preload(slot) // reload for next time
     }
 
+    /// Closing a section sooner than this is a change of mind, not a visit.
+    private static let glance: TimeInterval = 10
+
+    /// A playlist, a server or this device's own videos was closed, back to
+    /// Home. The ad used to follow the listing, which put it over the thing
+    /// somebody had just asked for; leaving is the pause between two things.
+    ///
+    /// `since` is when there was first something in it to look at, nil when
+    /// there never was.
+    func sectionClosed(since: Date?) {
+        guard let since, Date().timeIntervalSince(since) >= Self.glance else { return }
+        showInterstitial(.servers)
+    }
+
     /// An interstitial owed by a screen that has to disappear first.
     ///
     /// The player is a full-screen cover presented by the root view, and a

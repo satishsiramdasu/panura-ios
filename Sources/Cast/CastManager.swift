@@ -100,6 +100,10 @@ final class CastManager: NSObject, ObservableObject {
         GCKCastContext.sharedInstance().sessionManager.add(self)
     }
 
+    private static let lastDeviceKey = "cast.last"
+    /// The one connected to most recently; the picker puts it first.
+    var lastDevice: String? { UserDefaults.standard.string(forKey: Self.lastDeviceKey) }
+
     /// Start listing Cast targets.
     ///
     /// The SDK's own button opens the SDK's own dialog, which is a third screen
@@ -369,6 +373,7 @@ extension CastManager: GCKSessionManagerListener {
             isConnected = true
             connectedDeviceName = session.device.friendlyName
             connecting = nil
+            UserDefaults.standard.set(session.device.uniqueID, forKey: Self.lastDeviceKey)
         }
     }
     nonisolated func sessionManager(_ sessionManager: GCKSessionManager, didEnd session: GCKCastSession, withError error: Error?) {

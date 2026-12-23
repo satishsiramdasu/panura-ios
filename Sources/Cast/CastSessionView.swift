@@ -514,6 +514,8 @@ struct ChromecastControlView: View {
 /// commonest correction is wanting one of them immediately rather than fourth.
 struct CastQueueView: View {
     @ObservedObject private var flow = CastFlow.shared
+    @ObservedObject private var cast = CastManager.shared
+    @ObservedObject private var panura = PanuraCastManager.shared
     @Environment(\.dismiss) private var systemDismiss
     @Environment(\.castPageClose) private var pageClose
 
@@ -531,6 +533,17 @@ struct CastQueueView: View {
                         .font(.subheadline)
                         .lineLimit(2)
                 } header: { Text("On the TV") }
+            } else if !flow.queue.isEmpty {
+                Section {
+                    if cast.isConnected || panura.isTVConnected {
+                        Button { flow.advance() } label: { Label("Play queue", systemImage: "play.fill") }
+                    } else {
+                        Button("Choose a television") {
+                            dismiss()
+                            CastPicker.shared.open()
+                        }
+                    }
+                }
             }
 
             Section {

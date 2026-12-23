@@ -21,6 +21,7 @@ enum DirectLinkProbe {
         var kind: String
         var size: String?
         var duration: String?
+        var seconds: Double?
         var resolution: String?
         /// Whether the server takes byte ranges, which is what seeking and
         /// resuming a download both need.
@@ -56,7 +57,8 @@ enum DirectLinkProbe {
             details.seekable = reply.status == 206 || reply.acceptsRanges
             if canReadContainer(url, mime: reply.mime) {
                 let facts = await containerFacts(url, headers: headers)
-                details.duration = facts.duration
+                details.duration = facts.seconds.map(Self.clock)
+                details.seconds = facts.seconds
                 details.resolution = facts.resolution
             }
         }
@@ -83,7 +85,8 @@ enum DirectLinkProbe {
         default: kind = url.path.lowercased().hasSuffix(".mpd") ? "DASH stream" : "HLS stream"
         }
         return .video(Details(
-            kind: kind, size: r?.fileSize, duration: r?.duration, resolution: r?.resolution
+            kind: kind, size: r?.fileSize, duration: r?.duration, seconds: r?.seconds,
+            resolution: r?.resolution
         ))
     }
 
@@ -171,16 +174,16 @@ enum DirectLinkProbe {
     /// as long as a dialog should wait for a line of small print.
     private static func containerFacts(
         _ url: URL, headers: [String: String]
-    ) async -> (duration: String?, resolution: String?) {
-        await withTaskGroup(of: (String?, String?).self) { group in
+    ) async -> (seconds: Double?, resolution: String?) {
+        await withTaskGroup(of: (Double?, String?).self) { group in
             group.addTask {
                 let options: [String: Any] = headers.isEmpty
                     ? [:] : ["AVURLAssetHTTPHeaderFieldsKey": headers]
                 let asset = AVURLAsset(url: url, options: options)
-                var length: String?
+                var length: Double?
                 var picture: String?
                 if let time = try? await asset.load(.duration), time.seconds.isFinite, time.seconds > 0 {
-                    length = clock(time.seconds)
+                    length = time.seconds
                 }
                 if let track = try? await asset.loadTracks(withMediaType: .video).first,
                    let size = try? await track.load(.naturalSize), size.width > 0, size.height > 0 {
