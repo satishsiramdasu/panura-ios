@@ -5,11 +5,31 @@ import AVKit
 import CoreImage
 import MediaPlayer
 
-/// A view whose backing layer IS the AVPlayerLayer, so the picture follows the
-/// view's bounds through rotation and zoom with no layout code at all.
+/// Holds the view the picture is in, whose backing layer IS the AVPlayerLayer,
+/// so it follows the bounds through rotation and zoom.
 final class PlayerLayerView: UIView {
-    override class var layerClass: AnyClass { AVPlayerLayer.self }
-    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    private final class Picture: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+    }
+
+    private let picture = Picture()
+    var playerLayer: AVPlayerLayer { picture.layer as! AVPlayerLayer }
+
+    /// Crop: the video's own size, or nil in every other mode. The picture then
+    /// reaches past this view's edges instead of being cut off at them, so that
+    /// pinching out brings its sides back.
+    var covering: CGSize? {
+        didSet { if covering != oldValue { setNeedsLayout() } }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        picture.isUserInteractionEnabled = false
+        addSubview(picture)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not made from a file") }
 
     /// How tall the picture itself is, in points — not the view, the video
     /// inside it. Reported on every layout, because subtitle size is a
@@ -19,6 +39,11 @@ final class PlayerLayerView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let size = covering.map { PlayerPictureSize.covering(bounds.size, video: $0) } ?? bounds.size
+        picture.frame = CGRect(
+            x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
+            width: size.width, height: size.height
+        )
         // `videoRect` is computed by the layer's own layout, which has not
         // necessarily run by the time this has. Reading it a turn later is the
         // difference between the real rect and the one from before rotation.
@@ -812,8 +837,10 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
 
     /// Only on this screen: Picture in Picture and AirPlay show AVPlayer's own
     /// picture, without anything drawn over it here.
+    /// In Crop AVPlayer would put them at the edge of the whole picture, which
+    /// is off the screen.
     private var drawsStreamSubtitles: Bool {
-        (abs(pinchZoom * pictureScale - 1) > 0.001 || SubtitlePosition.current != SubtitlePosition.standard)
+        (aspect == .fill || abs(pinchZoom * pictureScale - 1) > 0.001 || SubtitlePosition.current != SubtitlePosition.standard)
             && !isPictureInPictureActive && !player.isExternalPlaybackActive
     }
 
@@ -937,6 +964,7 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         case .stretch: layer.videoGravity = .resize
         }
         updatePictureScale()
+        streamSubtitlesMayMove()
     }
 
     var videoSize: CGSize { player.currentItem?.presentationSize ?? .zero }
@@ -948,6 +976,8 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     /// rather than read from `videoRect`, which is still the previous mode's
     /// for a moment after the gravity changes.
     private func updatePictureScale() {
+        let video = videoSize
+        videoView?.covering = aspect == .fill && video.width > 0 && video.height > 0 ? video : nil
         var scale: CGFloat = 1
         if aspect == .original, let view = videoView, let size = player.currentItem?.presentationSize,
            size.width > 0, size.height > 0, view.bounds.width > 0, view.bounds.height > 0 {

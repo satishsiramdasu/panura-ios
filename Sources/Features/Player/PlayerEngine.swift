@@ -89,6 +89,22 @@ enum PlayerAspectMode: String, CaseIterable, Identifiable {
     }
 }
 
+enum PlayerPictureSize {
+    /// A video at the size that leaves none of the screen empty.
+    static func covering(_ screen: CGSize, video: CGSize) -> CGSize {
+        scaled(video, by: max(screen.width / video.width, screen.height / video.height))
+    }
+
+    /// A video at the size that shows all of it.
+    static func fitting(_ screen: CGSize, video: CGSize) -> CGSize {
+        scaled(video, by: min(screen.width / video.width, screen.height / video.height))
+    }
+
+    private static func scaled(_ size: CGSize, by scale: CGFloat) -> CGSize {
+        CGSize(width: size.width * scale, height: size.height * scale)
+    }
+}
+
 /// Five bands, the layout Android's equalizer has. The engine spreads them over
 /// however many bands it really has — see `gain(at:)`.
 struct PlayerEqualizer: Equatable {

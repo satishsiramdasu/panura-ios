@@ -134,6 +134,55 @@ final class ZoomedSubtitleTests: XCTestCase {
         XCTAssertEqual(model.overlaySubtitle, line, "moved subtitles are drawn over the picture")
     }
 
+    /// A wide video on an upright screen, cropped and then pinched out: its
+    /// sides come back, instead of the cut piece getting smaller.
+    func testCropKeepsTheWholePictureInBothEngines() async throws {
+        let upright = CGRect(x: 0, y: 0, width: 225, height: 400)
+        let apple = AVPlayerModel()
+        defer { apple.stop() }
+        let view = try XCTUnwrap(show(apple.makeVideoView()) as? PlayerLayerView)
+        view.frame = upright
+        apple.start(item: MediaItem(title: "Clip", url: try clip(), isLocal: true), into: view)
+        await until(20) { apple.videoSize.height > 0 || apple.failure != nil }
+        let shape = apple.videoSize.width / apple.videoSize.height
+        XCTAssertGreaterThan(shape, 1, "the clip is wide")
+        func shown() -> CGRect { view.playerLayer.convert(view.playerLayer.videoRect, to: view.layer) }
+        apple.setAspect(.fill)
+        await until(5) { abs(shown().width - 400 * shape) < 2 }
+        XCTAssertEqual(shown().width, 400 * shape, accuracy: 2)
+        XCTAssertEqual(shown().height, 400, accuracy: 2)
+        XCTAssertEqual(shown().midX, view.bounds.midX, accuracy: 1)
+
+        // On its side, still covering, and back to all of it in Best fit.
+        view.frame = CGRect(x: 0, y: 0, width: 400, height: 100)
+        await until(5) { abs(shown().height - 400 / shape) < 2 }
+        XCTAssertEqual(shown().height, 400 / shape, accuracy: 2)
+        view.frame = upright
+        apple.setAspect(.fit)
+        await until(5) { abs(shown().width - 225) < 2 }
+        XCTAssertEqual(shown().width, 225, accuracy: 2)
+        XCTAssertEqual(view.playerLayer.frame, view.bounds)
+        apple.stop()
+        view.removeFromSuperview()
+
+        let vlc = VLCPlayerModel()
+        defer { vlc.stop() }
+        let container = try XCTUnwrap(show(vlc.makeVideoView()) as? VLCVideoContainerView)
+        container.frame = upright
+        vlc.start(item: MediaItem(title: "Clip", url: try clip(), isLocal: true), into: container)
+        func drawn() -> CGRect {
+            var inner = container.subviews.last?.subviews.first { !VLCVideoContainerView.isSubtitles($0) }
+            while let next = inner?.subviews.first { inner = next }
+            return inner.map { $0.convert($0.bounds, to: container) } ?? .zero
+        }
+        await until(40) { drawn().width > 1 && vlc.elapsedSeconds > 0.3 }
+        vlc.setAspect(.fill)
+        await until(10) { abs(drawn().width - 400 * shape) < 4 }
+        XCTAssertEqual(drawn().width, 400 * shape, accuracy: 4, "libVLC's views: \(tree(container))")
+        vlc.placePicture(zoom: 0.5, pan: .zero)
+        XCTAssertEqual(drawn().width, 200 * shape, accuracy: 4)
+    }
+
     // MARK: helpers
 
     private func show(_ view: UIView) -> UIView {

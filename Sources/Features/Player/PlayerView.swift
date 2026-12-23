@@ -411,7 +411,9 @@ struct PlayerView<Model: PlayerEngine>: View {
     /// A cap, because past about 4× a 1080p frame is showing its own pixels and
     /// the gesture stops being useful. Below fit the picture shrinks into the
     /// screen; a pinch back out, or the aspect button, restores it. Near 100%
-    /// it snaps, since landing on exactly fit by hand is otherwise luck.
+    /// it snaps, since landing on exactly fit by hand is otherwise luck. Crop
+    /// has a second such place, where the whole picture has come into view, and
+    /// shrinks on from there.
     private func changeZoom(_ scale: CGFloat) {
         guard !locked, gestureZoom else { return }
         if !pinching {
@@ -423,8 +425,9 @@ struct PlayerView<Model: PlayerEngine>: View {
             // corner; dragging with two fingers moves it again afterwards.
             withAnimation(.easeOut(duration: 0.2)) { videoPan = .zero }
         }
-        var next = min(max(zoomBase * scale, 0.25), 4)
-        if abs(next - 1) < 0.04 { next = 1 }
+        let whole = wholePictureZoom
+        var next = min(max(zoomBase * scale, 0.25 * whole), 4)
+        if let stop = [1, whole].first(where: { abs(next / $0 - 1) < 0.04 }) { next = stop }
         videoZoom = next
         zoomHUD = next
     }
@@ -473,8 +476,7 @@ struct PlayerView<Model: PlayerEngine>: View {
     /// stays wholly on screen. Either way the slack is half the size difference,
     /// per axis.
     private func clampPan(_ pan: CGSize, zoom: CGFloat) -> CGSize {
-        let bounds = UIScreen.main.bounds.size
-        let screen = contentRotated ? CGSize(width: bounds.height, height: bounds.width) : bounds
+        let screen = screenSize
         let picture = pictureSize(on: screen)
         let extraX = (picture.width * zoom - screen.width) / 2
         let extraY = (picture.height * zoom - screen.height) / 2
@@ -486,17 +488,32 @@ struct PlayerView<Model: PlayerEngine>: View {
         )
     }
 
+    private var screenSize: CGSize {
+        let bounds = UIScreen.main.bounds.size
+        return contentRotated ? CGSize(width: bounds.height, height: bounds.width) : bounds
+    }
+
+    /// The zoom at which all of the picture is on screen: 1, but in Crop less.
+    private var wholePictureZoom: CGFloat {
+        let video = model.videoSize
+        guard model.aspect == .fill, video.width > 0, video.height > 0 else { return 1 }
+        let screen = screenSize
+        return PlayerPictureSize.fitting(screen, video: video).width
+            / PlayerPictureSize.covering(screen, video: video).width
+    }
+
     /// How big the picture is drawn before any pinch. The whole screen until the
     /// video's own size is known.
     private func pictureSize(on screen: CGSize) -> CGSize {
         let video = model.videoSize
         guard video.width > 0, video.height > 0 else { return screen }
         switch model.aspect {
-        case .fill, .stretch:
+        case .stretch:
             return screen
+        case .fill:
+            return PlayerPictureSize.covering(screen, video: video)
         case .fit:
-            let scale = min(screen.width / video.width, screen.height / video.height)
-            return CGSize(width: video.width * scale, height: video.height * scale)
+            return PlayerPictureSize.fitting(screen, video: video)
         case .original:
             let pixels = UIScreen.main.scale
             return CGSize(width: video.width / pixels, height: video.height / pixels)
