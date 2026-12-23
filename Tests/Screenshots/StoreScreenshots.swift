@@ -34,8 +34,8 @@ final class StoreScreenshots: XCTestCase {
         /// A cold web view fetching a real page on a CI runner.
         static let web: TimeInterval = 16
         /// The library has to be scanned, then the player opened and the first
-        /// frames decoded.
-        static let player: TimeInterval = 14
+        /// frames decoded. The clip is fourteen seconds long, so not much more.
+        static let player: TimeInterval = 9
         static let controls: TimeInterval = 9
     }
 

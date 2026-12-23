@@ -289,10 +289,12 @@ struct PanelChips<Value: Hashable>: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 38)
                         .padding(.horizontal, 4)
-                        .foregroundStyle(on ? PanuraTheme.onAccent : PanuraTheme.accent)
+                        // Dark on amber disappears once both are dimmed.
+                        .foregroundStyle(on ? (usable ? PanuraTheme.onAccent : .white) : PanuraTheme.accent)
                         .background {
                             if on {
-                                RoundedRectangle(cornerRadius: 10).fill(PanuraTheme.accent)
+                                RoundedRectangle(cornerRadius: 10)
+                                    .fill(PanuraTheme.accent.opacity(usable ? 1 : 0.5))
                             } else {
                                 RoundedRectangle(cornerRadius: 10)
                                     .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
@@ -302,7 +304,7 @@ struct PanelChips<Value: Hashable>: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!usable)
-                .opacity(usable ? 1 : 0.35)
+                .opacity(usable ? 1 : 0.5)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
