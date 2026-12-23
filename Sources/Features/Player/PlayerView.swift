@@ -1184,13 +1184,14 @@ struct PlayerView<Model: PlayerEngine>: View {
     // MARK: actions
 
     /// Opens a panel. The controls go: it stands where they were. The video
-    /// waits, so nothing is missed while choosing.
+    /// waits, so nothing is missed while choosing; only the equalizer lets it
+    /// play on, being set by ear.
     private func open(_ kind: PlayerPanelKind) {
         withAnimation { showControls = false }
         hideAt = nil
         quickMenu = nil
         panel = kind
-        if model.isPlaying {
+        if kind != .equalizer, model.isPlaying {
             pausedAtLiveEdge = model.isLive && model.isAtLiveEdge
             pausedByPanel = true
             model.togglePlay()
