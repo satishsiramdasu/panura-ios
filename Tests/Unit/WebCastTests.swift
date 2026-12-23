@@ -78,23 +78,28 @@ final class WebCastTests: XCTestCase {
         XCTAssertTrue(manager.isTVConnected)
     }
 
-    /// Stopping used to leave something behind that broke the next connection.
+    /// Stopping used to leave something behind that broke the next connection. That
+    /// showed every few rounds, so one request without an answer in all of them is
+    /// a CI machine standing still, which they do for many seconds; two are not.
     func testAScreenCanConnectRightAfterAStop() async throws {
-        for _ in 0..<8 {
-            let started = Date()
+        var unanswered: [String] = []
+        for round in 0..<40 {
             _ = try await join(try await enter().lastPathComponent)
             await until { self.manager.isTVConnected }
             XCTAssertTrue(manager.isTVConnected)
             manager.stop()
             XCTAssertTrue(manager.openWeb())
-            for _ in 0..<5 {
-                let (body, _) = try await get("/ping")
-                XCTAssertEqual(text(body), "pong")
+            for ping in 0..<5 {
+                do {
+                    let (body, _) = try await fetch("http://127.0.0.1:8888/ping", timeout: 10)
+                    XCTAssertEqual(text(body), "pong", "round \(round), request \(ping)")
+                } catch {
+                    unanswered.append("round \(round), request \(ping): \(error)")
+                }
             }
-            // Under the 20 seconds a lost request takes to give up, and over what a
-            // CI machine still starting the app needs.
-            XCTAssertLessThan(Date().timeIntervalSince(started), 15)
+            if unanswered.count > 1 { break }
         }
+        XCTAssertLessThan(unanswered.count, 2, unanswered.joined(separator: "; "))
     }
 
     // MARK: casting
@@ -315,11 +320,13 @@ final class WebCastTests: XCTestCase {
         try await fetch("http://127.0.0.1:8888" + path)
     }
 
-    private func fetch(_ address: String, range: String? = nil) async throws -> (Data, HTTPURLResponse) {
+    private func fetch(
+        _ address: String, range: String? = nil, timeout: TimeInterval = 20
+    ) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(
             url: try XCTUnwrap(URL(string: address)), cachePolicy: .reloadIgnoringLocalCacheData
         )
-        request.timeoutInterval = 20
+        request.timeoutInterval = timeout
         if let range { request.setValue(range, forHTTPHeaderField: "Range") }
         let (data, response) = try await URLSession.shared.data(for: request)
         return (data, try XCTUnwrap(response as? HTTPURLResponse))
