@@ -149,6 +149,24 @@ final class CastFlow: ObservableObject {
                 Task { @MainActor [weak self] in self?.finished() }
             }
             .store(in: &watchers)
+
+        // A browser says when it cannot play something, and why.
+        PanuraCastManager.shared.$receiverError
+            .compactMap { $0 }
+            .sink { reason in
+                Task { @MainActor [weak self] in self?.receiverFailed(reason) }
+            }
+            .store(in: &watchers)
+    }
+
+    private func receiverFailed(_ reason: String) {
+        // Something else is already being got ready.
+        guard !stage.isBusy else { return }
+        nowPlaying = nil
+        PanuraCastManager.shared.clearRemux()
+        stage = .failed(reason)
+        // Raised, because the reason is on this page and nowhere else.
+        CastPicker.shared.openControls()
     }
 
     // MARK: the queue
@@ -586,13 +604,17 @@ final class CastFlow: ObservableObject {
         file: URL, title: String, id: String, forceOriginal: Bool, auto: Bool = false
     ) async {
         let panura = PanuraCastManager.shared
-        let toPanura = panura.isTVConnected
+        let toBrowser = panura.isTVConnected && panura.target == .web
+        // Panura on Android TV, which takes any file as it is. A browser is
+        // held to what a Chromecast plays, plus what it says it can decode.
+        let toPanura = panura.isTVConnected && !toBrowser
         let device = deviceName ?? "the TV"
         var url = file
 
         // Trusted TVs, and anything the file proves is safe, skip straight past
         // conversion. An H.264 clip never waits.
-        let target: CastTranscoder.Target = toPanura ? .panura : .chromecast
+        let target: CastTranscoder.Target = toPanura ? .panura
+            : toBrowser ? .browser(hevc: panura.browserCaps.contains("hevc")) : .chromecast
 
         // Some things cannot be sent at all and cannot be fixed here either.
         // Saying so beats letting the TV go black, and the message names the
@@ -602,7 +624,7 @@ final class CastFlow: ObservableObject {
             return
         }
 
-        // **Sound and subtitles, for a Chromecast only.** Panura on Android TV
+        // **Sound and subtitles, for everything but Panura.** Panura on Android TV
         // plays the file as it is — languages, surround and embedded
         // subtitles included. A Chromecast plays the first audio track, cannot
         // decode Dolby or more than two channels on the older sets, and reads
@@ -623,7 +645,9 @@ final class CastFlow: ObservableObject {
                 chosen = picked
             }
             guard !Task.isCancelled else { return }
-            if let chosen, CastLocalMedia.needsAudioFix(options, chosen: chosen) {
+            if let chosen, CastLocalMedia.needsAudioFix(
+                options, chosen: chosen, plays: toBrowser ? panura.browserCaps : nil
+            ) {
                 audioFix = chosen
                 audioReason = CastLocalMedia.explanation(options, chosen: chosen)
             }
@@ -663,6 +687,11 @@ final class CastFlow: ObservableObject {
                 return
             case let .done(stream):
                 guard !Task.isCancelled else { stream.close(); return }
+                if toBrowser {
+                    panura.castLocalStream(stream, title: title, subtitles: subtitles)
+                    stage = .playing
+                    return
+                }
                 guard let playlist = PanuraCastManager.shared.startServerForLocalStream(stream) else {
                     stream.close()
                     stage = .failed("No Wi-Fi address — the TV has no way to reach this phone.")
@@ -722,8 +751,8 @@ final class CastFlow: ObservableObject {
         guard !Task.isCancelled else { return }
 
         stage = .sending(title: title, device: device)
-        if toPanura {
-            panura.castLocal(file: url, title: title)
+        if toPanura || toBrowser {
+            panura.castLocal(file: url, title: title, subtitles: subtitles)
         } else {
             CastManager.shared.castLocalFile(url, title: title, advertise: !auto, subtitles: subtitles)
         }

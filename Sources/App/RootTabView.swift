@@ -195,6 +195,7 @@ struct RootTabView: View {
                 AdManager.shared.flushQueued()
             }
         }
+        .onOpenURL { CastPicker.shared.offer($0) }
         // Nothing in release builds — see the modifier below.
         .screenshotPlayer()
     }

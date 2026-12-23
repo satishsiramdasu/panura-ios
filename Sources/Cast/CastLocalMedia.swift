@@ -27,6 +27,8 @@ enum CastLocalMedia {
         /// Dolby (AC-3, E-AC-3) or more than two channels.
         let isSurround: Bool
         let isAAC: Bool
+        /// "ac3" or "eac3", as a web browser names what it can decode.
+        var dolby: String?
     }
 
     struct EmbeddedSubtitle: Sendable {
@@ -58,7 +60,8 @@ enum CastLocalMedia {
                 label += channels == 6 ? " · 5.1" : (channels == 8 ? " · 7.1" : " · \(channels) ch")
             }
             options.append(AudioOption(
-                id: index, label: label, isSurround: dolby || channels > 2, isAAC: aac
+                id: index, label: label, isSurround: dolby || channels > 2, isAAC: aac,
+                dolby: dolby ? (subtype == kAudioFormatAC3 ? "ac3" : "eac3") : nil
             ))
         }
         return options
@@ -67,19 +70,27 @@ enum CastLocalMedia {
     /// Whether the file has to be rebuilt before a Chromecast can play the
     /// chosen track. Several tracks always means yes: the receiver plays the
     /// first, whichever was chosen, so the chosen one has to be the only one.
-    static func needsAudioFix(_ options: [AudioOption], chosen: AudioOption?) -> Bool {
+    ///
+    /// `plays` is what a web browser said it decodes, nil for a Chromecast. A
+    /// browser mixes surround down by itself, so only the codec matters to it.
+    static func needsAudioFix(
+        _ options: [AudioOption], chosen: AudioOption?, plays: Set<String>? = nil
+    ) -> Bool {
         guard let chosen else { return false }
+        if let plays, options.count == 1 {
+            return !chosen.isAAC && !(chosen.dolby.map(plays.contains) ?? false)
+        }
         return options.count > 1 || chosen.isSurround || !chosen.isAAC
     }
 
     static func explanation(_ options: [AudioOption], chosen: AudioOption) -> String {
         if chosen.isSurround {
-            return "Chromecast can't play this file's surround sound, so Panura is making a stereo copy. The picture is copied as it is."
+            return "This screen can't play this file's surround sound, so Panura is making a stereo copy. The picture is copied as it is."
         }
         if options.count > 1 {
             return "Keeping only the language you chose, so the TV plays that one. The picture is copied as it is."
         }
-        return "Converting the sound to a format Chromecast plays. The picture is copied as it is."
+        return "Converting the sound to a format this screen plays. The picture is copied as it is."
     }
 
     /// A copy holding the video untouched and only the chosen audio, as stereo

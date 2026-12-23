@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panura Cast</title>
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0b0b0a">
+<link rel="icon" href="icon.webp">
+<style>
+/* Television browsers go back to about 2016: flexbox yes, grid, gap and clamp no. */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; overflow: hidden; background: #0b0b0a; }
+body {
+  color: #fff; font-size: 16px; line-height: 1.5; -webkit-user-select: none; user-select: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button:focus { outline: none; }
+.keys button:focus, button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000; display: none; }
+.playing video { display: block; }
+.quiet { cursor: none; }
+/* Subtitles rise clear of the controls while those show. */
+.playing:not(.quiet) video::-webkit-media-text-track-container { -webkit-transform: translateY(-144px); transform: translateY(-144px); }
+
+.card {
+  position: absolute; top: 0; left: 0; width: 100%; height: 100%; padding: 32px 24px; background: #0b0b0a;
+  display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+}
+.card.on { display: flex; }
+.card img { width: 72px; height: 72px; border-radius: 18px; margin-bottom: 28px; }
+h1 { font-size: 28px; line-height: 1.2; font-weight: 500; max-width: 22em; }
+.card p { margin-top: 12px; color: rgba(255,255,255,.72); max-width: 34em; }
+.start { margin-top: 32px; padding: 14px 40px; border-radius: 12px; background: #ffb300; color: #1a1300; font-weight: 500; }
+
+.spin {
+  position: absolute; top: 50%; left: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%;
+  border: 4px solid rgba(255,255,255,.2); border-top-color: #fff; display: none;
+  -webkit-animation: turn 1s linear infinite; animation: turn 1s linear infinite;
+}
+.busy .spin { display: block; }
+@-webkit-keyframes turn { to { -webkit-transform: rotate(360deg); } }
+@keyframes turn { to { transform: rotate(360deg); } }
+
+.note {
+  position: absolute; top: 32px; left: 50%; -webkit-transform: translateX(-50%); transform: translateX(-50%);
+  max-width: 90%; padding: 12px 20px; border-radius: 12px; background: #242422; display: none;
+}
+.note.on { display: block; }
+
+.bar {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 72px 32px 28px; opacity: 0; visibility: hidden;
+  background: linear-gradient(to top, rgba(0,0,0,.85), rgba(0,0,0,0)); transition: opacity .2s;
+}
+.playing .bar.on { opacity: 1; visibility: visible; }
+.title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 12px; }
+.row { display: flex; align-items: center; }
+.row button { width: 48px; height: 48px; margin-right: 8px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex: none; }
+.row button:hover { background: rgba(255,255,255,.12); }
+.row svg { width: 26px; height: 26px; fill: none; stroke: #fff; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.time { margin: 0 16px; font-variant-numeric: tabular-nums; white-space: nowrap; color: rgba(255,255,255,.8); }
+.gap { flex: 1; }
+input[type=range] { -webkit-appearance: none; appearance: none; height: 24px; background: transparent; cursor: pointer; display: block; }
+#seek { width: 100%; margin-bottom: 8px; }
+#volume { width: 120px; margin-right: 16px; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: rgba(255,255,255,.35); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(255,255,255,.35); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: #ffb300; }
+input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: #ffb300; }
+.live #seek { display: none; }
+@media (max-width: 600px) { #volume { display: none; } .bar { padding: 56px 16px 16px; } .time { margin: 0 8px; } }
+/* Seen from a sofa. */
+@media (min-width: 1200px) {
+  body { font-size: 22px; }
+  h1 { font-size: 44px; }
+  .card img { width: 112px; height: 112px; border-radius: 26px; }
+  .bar { padding: 96px 56px 40px; }
+  .playing:not(.quiet) video::-webkit-media-text-track-container { -webkit-transform: translateY(-180px); transform: translateY(-180px); }
+  .row button { width: 60px; height: 60px; }
+  .row svg { width: 32px; height: 32px; }
+  .note { top: 56px; padding: 16px 28px; font-size: 30px; }
+}
+</style>
+</head>
+<body>
+<video id="video" playsinline webkit-playsinline></video>
+<div class="spin"></div>
+
+<div class="bar" id="bar">
+  <div class="title" id="title"></div>
+  <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Position">
+  <div class="row">
+    <button id="toggle" aria-label="Play or pause"><svg viewBox="0 0 24 24"><path id="toggleIcon" d="M7 4v16l13-8z"/></svg></button>
+    <button id="back" aria-label="Back 10 seconds"><svg viewBox="0 0 24 24"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg></button>
+    <button id="forward" aria-label="Forward 10 seconds"><svg viewBox="0 0 24 24"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></svg></button>
+    <span class="time" id="time"></span>
+    <span class="gap"></span>
+    <button id="mute" aria-label="Mute"><svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z"/><path id="muteIcon" d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/></svg></button>
+    <input id="volume" type="range" min="0" max="100" value="100" aria-label="Volume">
+    <button id="full" aria-label="Full screen"><svg viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg></button>
+  </div>
+</div>
+
+<div class="card on" id="gate">
+  <img src="icon.webp" alt="">
+  <h1 id="gateTitle">Connecting to your phone</h1>
+  <p id="gateText"></p>
+  <button class="start" id="start" style="display:none">Start</button>
+</div>
+<div class="card" id="idle">
+  <img src="icon.webp" alt="">
+  <h1 id="idleTitle">Ready to play</h1>
+  <p id="idleText">Pick a video in Panura on your phone and tap Cast.</p>
+</div>
+<div class="note" id="note" role="status"></div>
+
+<script>
+// Missing from the oldest engines hls.js otherwise runs on (Chrome 47 to 53).
+if (!Object.entries) Object.entries = function (o) { return Object.keys(o).map(function (k) { return [k, o[k]]; }); };
+if (!Object.values) Object.values = function (o) { return Object.keys(o).map(function (k) { return o[k]; }); };
+</script>
+<script src="hls.js"></script>
+<script>window.PANURA_SITE = '{{SITE}}';</script>
+<script src="receiver.js"></script>
+</body>
+</html>

@@ -17,8 +17,13 @@ final class PanuraCastServer: NSObject {
     /// No trailing dot: Network framework rejects the NetService/Android form.
     static let serviceType = "_panura._tcp"
 
-    private let http = HttpServer()
-    private let socket = HttpServer()
+    /// New ones on every start. A stopped `HttpServer`'s accept loop calls
+    /// `stop()` once more on its way out, and on a reused one that can land
+    /// after the restart and take the new listener down.
+    private var http = HttpServer()
+    private var socket = HttpServer()
+    /// Set while the other end is a web browser rather than a Panura TV.
+    private var web: WebReceiver?
     /// Bonjour advertisement. `NWListener` rather than `NetService` — the latter
     /// is the legacy API and publishes unreliably on current iOS.
     ///
@@ -42,6 +47,9 @@ final class PanuraCastServer: NSObject {
     private var counter = 0
 
     private let lock = NSLock()
+    /// Held across a whole message. A frame is three writes, and one landing
+    /// inside another is a protocol error a browser hangs up on.
+    private let writeLock = NSLock()
 
     /// Stream currently being served, with the headers to fetch it.
     var streamURL: URL?
@@ -87,20 +95,61 @@ final class PanuraCastServer: NSObject {
 
     private(set) var isRunning = false
 
-    func start() -> Bool {
+    /// With `web`, serves that page to a browser and does not advertise: a
+    /// browser is given the address, and a Panura TV finding it would be turned
+    /// away at the socket.
+    func start(web: WebReceiver? = nil) -> Bool {
         guard !isRunning else { return true }
-        routeHTTP()
-        routeSocket()
-        do {
-            try http.start(Self.httpPort, forceIPv4: true)
-            try socket.start(Self.socketPort, forceIPv4: true)
-        } catch {
-            http.stop(); socket.stop()
+        self.web = web
+        guard bind() else {
+            self.web = nil
             return false
         }
-        advertise()
+        if web == nil { advertise() }
         isRunning = true
         return true
+    }
+
+    private func bind() -> Bool {
+        for attempt in 0..<4 {
+            // A listener closed a moment ago can still be holding the port.
+            if attempt > 0 { Thread.sleep(forTimeInterval: 0.05) }
+            http = HttpServer()
+            socket = HttpServer()
+            routeHTTP()
+            routeSocket()
+            do {
+                try http.start(Self.httpPort, forceIPv4: true)
+                try socket.start(Self.socketPort, forceIPv4: true)
+                return true
+            } catch {
+                http.stop()
+                socket.stop()
+            }
+        }
+        return false
+    }
+
+    /// Opens the ports again after iOS took them away, keeping the session: a
+    /// browser still showing the page reconnects to it by itself.
+    func rebuild() -> Bool {
+        http.stop()
+        socket.stop()
+        lock.lock()
+        clients.removeAll()
+        lock.unlock()
+        isRunning = bind()
+        return isRunning
+    }
+
+    /// Whether the server still answers. It does not after a suspension, and
+    /// nothing says so.
+    static func isAnswering() async -> Bool {
+        guard let url = URL(string: "http://127.0.0.1:\(httpPort)/ping") else { return false }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.timeoutInterval = 2
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return false }
+        return data == Data("pong".utf8)
     }
 
     func stop() {
@@ -114,6 +163,7 @@ final class PanuraCastServer: NSObject {
         targets.removeAll()
         targetIDs.removeAll()
         lock.unlock()
+        web = nil
         isRunning = false
     }
 
@@ -175,29 +225,59 @@ final class PanuraCastServer: NSObject {
         guard let data = try? JSONEncoder().encode(message),
               let json = String(data: data, encoding: .utf8) else { return }
         lock.lock()
-        if message.type == "stream" { lastStream = json }
+        switch message.type {
+        case "stream": lastStream = json
+        case "stop", "bye": lastStream = nil
+        default: break
+        }
         let snapshot = clients
         lock.unlock()
-        for client in snapshot { client.writeText(json) }
+        for client in snapshot { write(json, to: client) }
+    }
+
+    /// A screen that could not play it must not be handed it again.
+    func forgetStream() {
+        lock.lock()
+        lastStream = nil
+        lock.unlock()
+    }
+
+    private func write(_ text: String, to session: WebSocketSession) {
+        writeLock.lock()
+        session.writeText(text)
+        writeLock.unlock()
     }
 
     private func routeSocket() {
-        socket["/"] = websocket(
-            text: { [weak self] _, text in
-                guard let data = text.data(using: .utf8),
+        let web = self.web
+        let accept = websocket(
+            text: { [weak self] session, text in
+                guard let self, let data = text.data(using: .utf8),
                       let message = try? JSONDecoder().decode(CastMessage.self, from: data)
                 else { return }
-                self?.onMessage?(message)
+                self.lock.lock()
+                let current = self.clients.contains { $0 === session }
+                self.lock.unlock()
+                if current { self.onMessage?(message) }
             },
             connected: { [weak self] session in
                 guard let self else { return }
                 self.lock.lock()
+                // One screen at a time: a second browser takes over.
+                let replaced = web == nil ? [] : self.clients
+                if web != nil { self.clients.removeAll() }
                 self.clients.append(session)
                 let replay = self.lastStream
                 let count = self.clients.count
                 self.lock.unlock()
                 // Late joiner: hand it whatever is currently playing.
-                if let replay { session.writeText(replay) }
+                if let replay { self.write(replay, to: session) }
+                for old in replaced {
+                    self.write(#"{"type":"replaced"}"#, to: old)
+                    self.writeLock.lock()
+                    old.writeCloseFrame()
+                    self.writeLock.unlock()
+                }
                 self.onClientCountChanged?(count)
             },
             disconnected: { [weak self] session in
@@ -209,6 +289,17 @@ final class PanuraCastServer: NSObject {
                 self.onClientCountChanged?(count)
             }
         )
+        if let web {
+            socket["/w/:key"] = { request in
+                request.params[":key"] == web.key ? accept(request) : .notFound
+            }
+        } else {
+            // A Panura TV sends no Origin; every browser does. Without this any
+            // web page open on the network could drive the cast.
+            socket["/"] = { request in
+                request.headers["origin"] == nil ? accept(request) : .forbidden
+            }
+        }
     }
 
     // MARK: HTTP proxy
@@ -266,7 +357,27 @@ final class PanuraCastServer: NSObject {
         return "http://\(ip):\(httpPort)/stream.\(progressive ? "mp4" : "m3u8")"
     }
 
+    /// What a request the site turned down is answered with. Its error page must
+    /// not go out as though it were the video: a receiver then blames the format.
+    private static func refusal(_ upstream: Int) -> HttpResponse {
+        let status: Int
+        switch upstream {
+        case 416: status = 416
+        case 404, 410: status = 404
+        case 400..<500: status = 403
+        default: status = 503
+        }
+        var headers = cors
+        headers["Content-Length"] = "0"
+        return .raw(status, "Refused", headers, nil)
+    }
+
     private func routeHTTP() {
+        // Ahead of the routes rather than among them: the router lets a
+        // variable win over a name, so a `/:pin` route would answer `/ping`.
+        if let web {
+            http.middleware.append { web.serve($0.path) }
+        }
         http["/ping"] = { _ in .ok(.text("pong")) }
 
         // The stream itself. Both paths serve the same thing; only the extension
@@ -283,6 +394,11 @@ final class PanuraCastServer: NSObject {
             // into memory — a holiday clip is gigabytes.
             if url.isFileURL {
                 return self.serveLocalFile(url, range: request.headers["range"])
+            }
+            if request.path.hasSuffix(".mp4") {
+                return self.relayFile(
+                    url, range: request.headers["range"], headOnly: request.method.uppercased() == "HEAD"
+                )
             }
             return self.serve(url, range: request.headers["range"], rewrite: true)
         }
@@ -417,8 +533,12 @@ final class PanuraCastServer: NSObject {
         _ = done.wait(timeout: .now() + 35)
 
         guard var data = body else {
+            onProxyRequest?(url.lastPathComponent, 503, 0)
+            return Self.refusal(503)
+        }
+        guard status < 400 else {
             onProxyRequest?(url.lastPathComponent, status, 0)
-            return .internalServerError
+            return Self.refusal(status)
         }
 
         if rewrite, isPlaylist(url: url, mime: mime, body: data),
@@ -446,6 +566,51 @@ final class PanuraCastServer: NSObject {
         onProxyRequest?(url.lastPathComponent, status, out.count)
         return .raw(status, status == 206 ? "Partial Content" : "OK", responseHeaders) { writer in
             try writer.write(out)
+        }
+    }
+
+    /// Passes a whole video file on as it arrives, ranges and all.
+    ///
+    /// `serve` reads a response to the end before answering, which is right for
+    /// a playlist or a segment and hopeless for a film: nothing would start
+    /// until gigabytes were in memory, and a seek would start again from zero.
+    private func relayFile(_ url: URL, range: String?, headOnly: Bool) -> HttpResponse {
+        let upstream = UpstreamStream(url: url, headers: headers, range: range)
+        guard upstream.waitForResponse() else {
+            let status = upstream.refusedStatus
+            upstream.cancel()
+            onProxyRequest?(url.lastPathComponent, status, 0)
+            return Self.refusal(status)
+        }
+        let head = upstream.read(atLeast: 16)
+        // Named like a file and a playlist all the same.
+        if isPlaylist(url: url, mime: upstream.mime, body: head) {
+            upstream.cancel()
+            return serve(url, range: nil, rewrite: true)
+        }
+
+        var out = Self.cors
+        out["Content-Type"] = upstream.mime ?? "video/mp4"
+        out["Accept-Ranges"] = "bytes"
+        if let range = upstream.contentRange { out["Content-Range"] = range }
+        if let length = upstream.contentLength {
+            out["Content-Length"] = "\(length)"
+        } else {
+            out["Connection"] = "close"
+        }
+        let status = upstream.status
+        onProxyRequest?(url.lastPathComponent, status, upstream.contentLength ?? 0)
+        let phrase = status == 206 ? "Partial Content" : "OK"
+        if headOnly {
+            upstream.cancel()
+            return .raw(status, phrase, out, nil)
+        }
+        return .raw(status, phrase, out) { writer in
+            // Throws when the screen hangs up, which is how a seek or a stop
+            // ends the transfer instead of downloading on.
+            defer { upstream.cancel() }
+            try writer.write(head)
+            while let chunk = upstream.next() { try writer.write(chunk) }
         }
     }
 
@@ -500,7 +665,9 @@ final class PanuraCastServer: NSObject {
 
         let length = max(0, end - start + 1)
         var headers = [
-            "Content-Type": Self.mimeType(for: url),
+            // A browser goes by the type, and knows an .m4v only as an MP4.
+            "Content-Type": web != nil && url.pathExtension.lowercased() == "m4v"
+                ? "video/mp4" : Self.mimeType(for: url),
             "Accept-Ranges": "bytes",
             "Content-Length": "\(length)",
         ]
@@ -609,6 +776,13 @@ final class PanuraCastServer: NSObject {
         return out.joined(separator: "\n")
     }
 
+    /// An address on this phone for something upstream, fetched with the
+    /// stream's headers. For a poster a browser could not load by itself.
+    func relayURL(for url: URL) -> String? {
+        guard let ip = Self.localIPv4() else { return nil }
+        return "http://\(ip):\(Self.httpPort)/seg/\(register(url))"
+    }
+
     private func register(_ url: URL) -> String {
         let key = url.absoluteString
         lock.lock(); defer { lock.unlock() }
@@ -622,32 +796,53 @@ final class PanuraCastServer: NSObject {
 
     // MARK: local address
 
-    /// The Wi-Fi address the TV can reach us on. Bonjour resolves this too, but
+    /// The address a TV can reach this phone on. Bonjour resolves this too, but
     /// the proxy URLs we hand the TV have to embed it literally.
+    ///
+    /// Nil on mobile data or a VPN alone: those have addresses, and no
+    /// television can reach any of them.
     static func localIPv4() -> String? {
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0, let first = head else { return nil }
         defer { freeifaddrs(head) }
 
-        var fallback: String?
+        var best: (order: Int, address: String)?
         for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
             let flags = Int32(ptr.pointee.ifa_flags)
             guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0,
-                  ptr.pointee.ifa_addr.pointee.sa_family == UInt8(AF_INET)
+                  let raw = ptr.pointee.ifa_addr, raw.pointee.sa_family == UInt8(AF_INET),
+                  let order = rank(String(cString: ptr.pointee.ifa_name)),
+                  order < (best?.order ?? Int.max)
             else { continue }
 
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            guard getnameinfo(ptr.pointee.ifa_addr, socklen_t(ptr.pointee.ifa_addr.pointee.sa_len),
+            guard getnameinfo(raw, socklen_t(raw.pointee.sa_len),
                               &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0
             else { continue }
 
             let address = String(cString: host)
-            let name = String(cString: ptr.pointee.ifa_name)
-            // en0 is Wi-Fi on a device; anything else is a fallback (hotspot,
-            // wired adapter, simulator).
-            if name == "en0" { return address }
-            if fallback == nil { fallback = address }
+            // Self-assigned: a cable to a computer, or Wi-Fi still connecting.
+            guard !address.hasPrefix("169.254.") else { continue }
+            best = (order, address)
         }
-        return fallback
+        return best?.address
+    }
+
+    /// How likely an interface is to be the one a TV is on, lowest first. Nil
+    /// for the ones no TV is ever on: mobile data, VPNs, AirDrop.
+    static func rank(_ interface: String) -> Int? {
+        if interface == "en0" { return 0 }              // Wi-Fi
+        if interface.hasPrefix("bridge") { return 1 }   // Personal Hotspot
+        if interface.hasPrefix("en") { return 2 }       // a wired adapter
+        return nil
+    }
+
+    /// Whether an address is a home network's, which is all the pairing site
+    /// will send a browser to.
+    static func isPrivate(_ address: String) -> Bool {
+        let parts = address.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4 else { return false }
+        return parts[0] == 10 || (parts[0] == 192 && parts[1] == 168)
+            || (parts[0] == 172 && (16...31).contains(parts[1]))
     }
 }

@@ -376,7 +376,7 @@ final class StreamProxy {
 /// bridges the two with a bounded buffer: the delegate blocks once `highWater`
 /// bytes are waiting, which is what stops a fast CDN filling memory with a film
 /// the player has not reached yet.
-private final class UpstreamStream: NSObject, URLSessionDataDelegate {
+final class UpstreamStream: NSObject, URLSessionDataDelegate {
     private static let highWater = 4 << 20
 
     private let condition = NSCondition()
@@ -421,6 +421,14 @@ private final class UpstreamStream: NSObject, URLSessionDataDelegate {
         let ok = responded && (200..<300).contains(status)
         condition.unlock()
         return ok
+    }
+
+    /// What to say when `waitForResponse` came back false: the site's answer, or
+    /// 503 when there was none.
+    var refusedStatus: Int {
+        condition.lock()
+        defer { condition.unlock() }
+        return responded ? status : 503
     }
 
     /// The next bytes to write, or nil at the end of the body.

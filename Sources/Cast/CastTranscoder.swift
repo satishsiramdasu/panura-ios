@@ -35,9 +35,9 @@ enum CastTranscoder {
             case .hdr:
                 return "This clip is HDR. Converting it to standard range so the TV shows the right colours."
             case .hevcForChromecast:
-                return "Chromecast cannot decode HEVC. Panura is making an H.264 copy."
+                return "This screen cannot decode HEVC. Panura is making an H.264 copy."
             case .containerForChromecast:
-                return "Chromecast needs this in an MP4. Repackaging it — the video itself is left untouched."
+                return "This screen needs the video in an MP4. Repackaging it — the video itself is left untouched."
             }
         }
 
@@ -55,12 +55,17 @@ enum CastTranscoder {
     /// Where the video is going. A Chromecast and Panura on Android TV do not
     /// fail on the same things, and converting for a limit the receiver does not
     /// have is wasted minutes.
-    enum Target {
+    enum Target: Equatable {
         /// Our own receiver — it runs the same player this app does, so it
         /// handles HEVC. Dolby Vision is still the TV panel's problem.
         case panura
         /// Plays MP4 and WebM, and most models cannot decode HEVC at all.
         case chromecast
+        /// A page in a web browser. Held to what a Chromecast plays, except
+        /// that many decode HEVC and say so.
+        case browser(hevc: Bool)
+
+        var decodesHEVC: Bool { self == .panura || self == .browser(hevc: true) }
     }
 
     enum Failure: Error {
@@ -100,11 +105,11 @@ enum CastTranscoder {
         }
 
         let isHEVC = codec == fourCC("hvc1") || codec == fourCC("hev1")
-        if isHEVC, target == .chromecast { return .hevcForChromecast }
+        if isHEVC, !target.decodesHEVC { return .hevcForChromecast }
         // Panura on Android TV needs nothing further: it runs this app's own
         // player, so the container is its problem and it has no trouble with
         // it. A Chromecast takes MP4 and WebM and nothing else.
-        if target == .chromecast, !["mp4", "m4v", "webm"].contains(url.pathExtension.lowercased()) {
+        if target != .panura, !["mp4", "m4v", "webm"].contains(url.pathExtension.lowercased()) {
             return .containerForChromecast
         }
         return nil
@@ -113,16 +118,16 @@ enum CastTranscoder {
     /// Whether a file can reach `target` at all, with an explanation when it
     /// cannot.
     ///
-    /// Only Chromecast can hit this, and only for containers AVFoundation
+    /// Only Chromecast and a web browser can hit this, and only for containers AVFoundation
     /// itself cannot open — Matroska above all. There is no conversion to
     /// offer, because reading the file is the step that fails, so the honest
     /// answer is to say so and name the path that does work rather than send it
     /// and let the TV go black.
     static func blocker(for url: URL, target: Target) -> String? {
-        guard target == .chromecast else { return nil }
+        guard target != .panura else { return nil }
         let unreadable = ["mkv", "avi", "flv", "ts", "wmv", "ogv", "divx", "m2ts"]
         guard unreadable.contains(url.pathExtension.lowercased()) else { return nil }
-        return "Chromecast cannot play this kind of file, and it is not one this phone can convert. "
+        return "This screen cannot play this kind of file, and it is not one this phone can convert. "
             + "Panura on Android TV plays it as it is."
     }
 

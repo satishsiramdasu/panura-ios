@@ -229,6 +229,15 @@ struct CastDevicesView: View {
     /// has no reason to pay for a Chromecast sweep.
     @State private var scanned = false
 
+    @ObservedObject private var picker = CastPicker.shared
+    /// The web browser row, opened. From the start when a code came with a
+    /// link, or when a screen is already being waited for.
+    @State private var webOpen = CastPicker.shared.webCode != nil
+        || PanuraCastManager.shared.target == .web
+    @State private var code = CastPicker.shared.webCode ?? ""
+    @FocusState private var typingCode: Bool
+    @State private var contentHeight: CGFloat?
+
     /// One card, one screen.
     ///
     /// There used to be a second step — pick Chromecast, then look at a list —
@@ -242,15 +251,44 @@ struct CastDevicesView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            VStack(alignment: .leading, spacing: 14) {
-                if cast.isConnected || panura.isTVConnected {
-                    connectedBody
-                } else {
-                    pickerBody
+            // Scrolls only when it has to: opened up, with a keyboard under it,
+            // it is taller than a small phone. Held to its own height otherwise,
+            // because a scroll view takes all it is offered.
+            ScrollViewReader { scroller in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if cast.isConnected || panura.isTVConnected {
+                            connectedBody
+                        } else {
+                            pickerBody
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 18)
+                    .background(GeometryReader { geo in
+                        Color.clear
+                            .onAppear { contentHeight = geo.size.height }
+                            .onChange(of: geo.size.height) { contentHeight = $0 }
+                    })
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: contentHeight ?? .infinity)
+                .onChange(of: webOpen) { open in
+                    if open { reveal(Self.webSection, in: scroller, at: .top) }
+                }
+                .onChange(of: typingCode) { typing in
+                    if typing { reveal(Self.connectButton, in: scroller, at: .bottom) }
+                }
+                .onAppear {
+                    if webOpen { reveal(Self.webSection, in: scroller, at: .top) }
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 18)
+        }
+        // A link that arrived with the panel already up.
+        .onChange(of: picker.webCode) { arrived in
+            guard let arrived else { return }
+            code = arrived
+            webOpen = true
         }
         // No width, no background, no corners: whatever presents this owns all
         // three. `CastPanelOverlay` is a centred dialog and supplies them; it
@@ -258,7 +296,22 @@ struct CastDevicesView: View {
         // Whatever the way out — dismissing, connecting — the scan ends with the
         // screen. An idle scan costs battery and the SDK will not stop one on
         // its own.
-        .onDisappear { cast.stopDiscovery() }
+        .onDisappear {
+            cast.stopDiscovery()
+            picker.webCode = nil
+            panura.abandonWebIfUnused()
+        }
+    }
+
+    private static let webSection = "web"
+    private static let connectButton = "connect"
+
+    /// After the layout it is meant to scroll to has settled: the row has just
+    /// opened, or the keyboard is on its way up.
+    private func reveal(_ id: String, in scroller: ScrollViewProxy, at anchor: UnitPoint) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            withAnimation(.easeOut(duration: 0.2)) { scroller.scrollTo(id, anchor: anchor) }
+        }
     }
 
     private var header: some View {
@@ -295,6 +348,7 @@ struct CastDevicesView: View {
                 // Tapping it makes this phone findable. No second screen: the
                 // row itself becomes the status, because "waiting for your TV"
                 // is the only thing that screen ever said.
+                webOpen = false
                 if panura.isAdvertising { panura.stop() } else { panura.start() }
             }
 
@@ -363,10 +417,146 @@ struct CastDevicesView: View {
                 wideButton("Scan again", icon: "arrow.clockwise") { cast.startDiscovery() }
             }
 
+            sectionLabel("ANY OTHER SCREEN", icon: "globe").id(Self.webSection)
+
+            if webOpen {
+                webBody
+            } else {
+                deviceCard(
+                    title: "Web browser",
+                    subtitle: "Any TV, laptop or tablet",
+                    icon: { Image(systemName: "globe").font(.system(size: 20)) }
+                ) { webOpen = true }
+            }
+
             notice(
                 "Both devices must be on the same Wi-Fi, and Local Network must be on in Settings \u{203A} Panura.",
                 tone: .warn
             )
+        }
+    }
+
+    // MARK: a web browser
+
+    /// The screens used before, then a code for a new one. The phone's own
+    /// address is the way in when a screen cannot open the site.
+    private var webBody: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(panura.webScreens) { screen in
+                let expected = panura.webLink.expecting?.id == screen.id
+                HStack(spacing: 4) {
+                    deviceCard(
+                        title: screen.name,
+                        subtitle: expected && !panura.webLink.expectingOpen
+                            ? "Open \(WebReceiver.host) on it" : "Used before",
+                        busy: expected && panura.webLink.expectingOpen,
+                        icon: { Image(systemName: "globe").font(.system(size: 20)) }
+                    ) { panura.callScreen(screen) }
+                    Button { panura.forgetScreen(screen) } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                            .frame(width: 36, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Forget \(screen.name)")
+                }
+            }
+
+            step(1, "Open \(WebReceiver.host) on the screen",
+                 "In the browser of a TV, laptop or tablet on the same Wi-Fi.")
+            step(2, "Type the code it shows", "Next time it connects without one.")
+
+            TextField("6-digit code", text: $code)
+                .keyboardType(.numberPad)
+                .focused($typingCode)
+                .font(.title3.weight(.semibold).monospacedDigit())
+                .padding(.horizontal, 14)
+                .frame(height: 50)
+                .background(
+                    RoundedRectangle(cornerRadius: 12).fill(PanuraTheme.surfaceContainerHighest)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(
+                            typingCode ? PanuraTheme.accent : PanuraTheme.outlineVariant, lineWidth: 1
+                        )
+                )
+                .onChange(of: code) { typed in
+                    // The number pad types the region's own digits.
+                    let digits = String(typed.compactMap(\.wholeNumberValue).map(String.init).joined().prefix(6))
+                    guard digits == typed else {
+                        code = digits
+                        return
+                    }
+                    // That keyboard has no Go key, so the last digit is one. A
+                    // code that came with a link still waits for the button.
+                    if typingCode, digits.count == 6 { connectToCode() }
+                }
+
+            if let error = panura.webLink.error { notice(error, tone: .warn) }
+
+            Button(action: connectToCode) {
+                HStack(spacing: 10) {
+                    if connecting { ProgressView().controlSize(.small) }
+                    Text(arriving.map { "Waiting for \($0.name)" } ?? "Connect")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(canConnect ? PanuraTheme.onAccent : PanuraTheme.onSurfaceVariant)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .background(
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(canConnect ? PanuraTheme.accent : PanuraTheme.surfaceContainerHighest)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(!canConnect)
+            .id(Self.connectButton)
+
+            if let address = panura.webLink.address {
+                Text("Site won't open there? Type \(Text(address).bold()) in its address bar instead.")
+                    .font(.caption)
+                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // Said here and not only once it is playing: a phone put away after
+            // pressing play is the ordinary thing to do with every other TV.
+            notice("Keep Panura open on this phone while the video plays. It passes through here.", tone: .good)
+        }
+        // Up before any code is typed: a screen may come by the address instead.
+        .onAppear { panura.openWeb() }
+    }
+
+    /// The screen on its way here, once the site has sent it.
+    private var arriving: WebScreen? {
+        panura.webLink.expectingOpen ? panura.webLink.expecting : nil
+    }
+    private var connecting: Bool { panura.webLink.busy || arriving != nil }
+    private var canConnect: Bool { code.count == 6 && !connecting }
+
+    private func connectToCode() {
+        typingCode = false
+        guard canConnect else { return }
+        panura.joinScreen(code: code)
+    }
+
+    private func step(_ number: Int, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text("\(number)")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(PanuraTheme.accent)
+                .frame(width: 24, height: 24)
+                .background(PanuraTheme.accent.opacity(0.14), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.medium))
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -375,7 +565,7 @@ struct CastDevicesView: View {
             return PanuraCastServer.localIPv4().map { "Waiting for your TV · " + $0 }
                 ?? "Waiting for your TV…"
         }
-        if panura.isServerRunning {
+        if panura.isServerRunning, panura.target == .panura {
             // Sockets are up but Bonjour has not published: the TV cannot
             // possibly find us, and "waiting" would point at the TV for a fault
             // that is on this device.
@@ -458,7 +648,12 @@ struct CastDevicesView: View {
                     CastPicker.shared.openControls()
                 }
             } else {
-                notice("Ready — play a video to send it over.", tone: .good)
+                notice(
+                    panura.needsTap
+                        ? "Press OK, click or tap on the screen to start."
+                        : "Ready — play a video to send it over.",
+                    tone: .good
+                )
             }
 
             // Disconnect ends whichever path is actually up. It used to call
@@ -485,7 +680,8 @@ struct CastDevicesView: View {
 
     private var connectedName: String {
         if panura.isTVConnected {
-            return panura.connectedTVName.isEmpty ? "Panura TV" : panura.connectedTVName
+            if !panura.connectedTVName.isEmpty { return panura.connectedTVName }
+            return panura.target == .web ? "Web browser" : "Panura TV"
         }
         return cast.connectedDeviceName ?? "Chromecast"
     }
@@ -645,7 +841,17 @@ final class CastPicker: ObservableObject {
     /// Whether the cast page is up. The shell draws it, as a layer above every
     /// screen and above nothing else, so anything anywhere opens it from here.
     @Published var controlsOpen = false
+    /// The code from a scanned QR, for the panel to open with.
+    @Published var webCode: String?
     private init() {}
+
+    /// `panura://cast/482913`. The code is only filled in: connecting stays a
+    /// tap, or any web page could point this phone at a screen of its own.
+    func offer(_ url: URL) {
+        guard let code = WebReceiver.code(from: url) else { return }
+        webCode = code
+        open()
+    }
 
     func open() { withAnimation(PanelMetrics.motion) { isShowing = true } }
     func close() { withAnimation(PanelMetrics.motion) { isShowing = false } }
@@ -689,6 +895,7 @@ struct CastPanelOverlay: View {
                     )
                     .frame(maxWidth: 360)
                     .padding(.horizontal, 24)
+                    .padding(.vertical, 16)
                     // Grows from its own middle. The panel's old transition
                     // grew out of the corner it was pinned to, which is the
                     // right motion for something anchored and the wrong one
@@ -738,7 +945,7 @@ struct CastHomeCard: View {
         if connected { return "Connected — play a video to send it over" }
         // Named, because the difference decides what will actually play, and
         // the picker is where it is explained properly.
-        return "Panura on Android TV, or any Chromecast"
+        return "Android TV, Chromecast or any web browser"
     }
 
     /// Controls once something is on the TV; otherwise the picker, which is

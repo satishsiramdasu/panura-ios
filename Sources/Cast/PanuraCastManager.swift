@@ -33,6 +33,40 @@ final class PanuraCastManager: ObservableObject {
     /// Set when the server could not bind or Bonjour refused to publish — nearly
     /// always the local-network permission.
     @Published private(set) var lastError: String?
+    /// What is on the other end, or being waited for: a Panura TV, or a page in
+    /// somebody's web browser. One at a time, over the same two ports.
+    @Published private(set) var target: CastTarget = .panura
+    /// Getting a browser connected, for the cast panel.
+    @Published private(set) var webLink = WebLink()
+    @Published private(set) var webScreens = WebPairing.screens
+    /// The browser is waiting for a press before it may play with sound.
+    @Published private(set) var needsTap = false
+    /// Why the cast ended by itself, when the browser said so or went away.
+    @Published private(set) var receiverError: String?
+    /// What the browser decodes beyond the ordinary: "hevc", "ac3", "eac3".
+    private(set) var browserCaps: Set<String> = []
+
+    /// The page and its key, while a browser is the target.
+    private var web: WebReceiver?
+    /// The screen last introduced, to call again if iOS suspends the app.
+    private var lastScreen: WebScreen?
+    /// Told apart from the cast before it: preparing one takes a moment, and
+    /// another may have been chosen by then.
+    private var round = 0
+    /// The browser goes on reporting the old video until the new one reaches it.
+    private var delivered = false
+    private var stale = false
+    /// Reports in a row that said the video had ended.
+    private var endReports = 0
+    /// Kept after the end, for somebody who rewinds a finished film.
+    private var lastTitle = ""
+    /// Where the film was when the browser dropped out.
+    private var resumeAt: Int64 = 0
+    /// Seconds since the browser last said anything, counted rather than timed
+    /// so that a suspended app does not mistake its own sleep for silence.
+    private var silence = 0
+    private var watcher: Task<Void, Never>?
+
     /// Newest first: status, size and what was fetched, for each request the TV
     /// made. Empty while casting means the TV never asked this device for
     /// anything — a different fault from asking and being refused.
@@ -120,6 +154,11 @@ final class PanuraCastManager: ObservableObject {
     /// Starts advertising. Idempotent — casting calls this first, so the user
     /// never has to "connect" before picking a video.
     func start() {
+        if target == .web {
+            if isTVConnected || isCasting { return }
+            // Nobody came, and something else needs the server now.
+            stop()
+        }
         if isServerRunning {
             // Healthy: nothing to do. Stale (sockets up, advertisement gone —
             // typically after suspension): tear down and rebuild, or the retry
@@ -144,33 +183,281 @@ final class PanuraCastManager: ObservableObject {
     /// Rebuilds the server when it is nominally up but no longer advertising.
     /// Cheap when healthy: a live advertisement short-circuits it.
     private func republishIfStale() {
+        if target == .web {
+            reviveWeb()
+            return
+        }
         guard isServerRunning, !isAdvertising else { return }
         start()   // start() itself rebuilds a stale server
     }
 
     func stop() {
-        server.send(CastMessage(type: "stop"))
+        // "bye" sends the browser back to the site; a TV knows only "stop".
+        server.send(CastMessage(type: target == .web ? "bye" : "stop"))
         server.stop()
         isAdvertising = false
         isServerRunning = false
         isTVConnected = false
         connectedTVName = ""
+        endCast()
+        target = .panura
+        web = nil
+        lastScreen = nil
+        webLink = WebLink()
+        needsTap = false
+        browserCaps = []
+    }
+
+    private func endCast() {
+        watcher?.cancel()
+        watcher = nil
+        round += 1
         isCasting = false
-        mode = ""
         streamTitle = ""
+        lastTitle = ""
+        mode = ""
+        castID = ""
+        pendingDirect = nil
+        resumeAt = 0
         playback = PanuraPlayback()
+    }
+
+    // MARK: a web browser
+
+    /// Opens the server for a browser: the page, the key that lets one screen
+    /// in, and the address for a screen that cannot open the site.
+    @discardableResult
+    func openWeb() -> Bool {
+        guard let ip = PanuraCastServer.localIPv4(), PanuraCastServer.isPrivate(ip) else {
+            webLink.busy = false
+            webLink.error = "Connect this phone to Wi-Fi first."
+            return false
+        }
+        if target != .web || !isServerRunning {
+            if isServerRunning { stop() }
+            let receiver = WebReceiver()
+            guard server.start(web: receiver) else {
+                webLink.error = "Another app is using the connection Panura needs. Close it and try again."
+                return false
+            }
+            web = receiver
+            target = .web
+            isServerRunning = true
+            lastError = nil
+            webLink = WebLink()
+        }
+        webLink.address = web.map { "\(ip):\(PanuraCastServer.httpPort)/\($0.pin)" }
+        return true
+    }
+
+    /// Joins the screen showing this code on cast.panura.app.
+    func joinScreen(code: String) {
+        introduce { await WebPairing.join(code: code, phone: $0) }
+    }
+
+    /// Calls a screen used before. It needs no code, only the site open on it.
+    func callScreen(_ screen: WebScreen) {
+        introduce { await WebPairing.call(screen, phone: $0) }
+    }
+
+    func forgetScreen(_ screen: WebScreen) {
+        WebPairing.forget(screen)
+        webScreens = WebPairing.screens
+    }
+
+    private func introduce(_ ask: @escaping (WebPairing.Phone) async -> WebPairing.Outcome) {
+        guard !webLink.busy, openWeb(), let web, let ip = PanuraCastServer.localIPv4() else { return }
+        webLink.busy = true
+        webLink.error = nil
+        webLink.expecting = nil
+        let phone = WebPairing.Phone(host: ip, key: web.key, name: UIDevice.current.name)
+        Task {
+            let outcome = await ask(phone)
+            webScreens = WebPairing.screens
+            guard self.web === web else { return }
+            webLink.busy = false
+            switch outcome {
+            case let .failed(message):
+                if !isTVConnected { webLink.error = message }
+            case let .sent(screen, open):
+                lastScreen = screen
+                guard !isTVConnected else { return }
+                webLink.expecting = screen
+                webLink.expectingOpen = open
+                if open { await expectArrival(of: screen, at: web) }
+            }
+        }
+    }
+
+    /// The site has sent the browser here; arriving takes a second or two. When
+    /// it does not, something between the two is in the way.
+    private func expectArrival(of screen: WebScreen, at web: WebReceiver) async {
+        try? await Task.sleep(for: .seconds(20))
+        guard self.web === web, !isTVConnected, !webLink.busy, webLink.expecting == screen else { return }
+        webLink.expecting = nil
+        webLink.error = "\(screen.name) could not reach this phone. Check that both are on the same Wi-Fi."
+        if !CastPicker.shared.isShowing { abandonWebIfUnused() }
+    }
+
+    /// The cast panel closed. A server nobody is coming to has no reason to stay.
+    func abandonWebIfUnused() {
+        guard target == .web, !isTVConnected, !isCasting, !webLink.busy, webLink.expecting == nil else { return }
+        stop()
+    }
+
+    /// Back from the background. iOS may have taken the ports away, and a
+    /// browser that waited too long has gone back to the site.
+    private func reviveWeb() {
+        guard let web else { return }
+        Task {
+            guard await !PanuraCastServer.isAnswering(), self.web === web else { return }
+            clientCountChanged(0)
+            guard server.rebuild() else {
+                fail("The connection to the screen was lost.")
+                stop()
+                return
+            }
+            try? await Task.sleep(for: .seconds(4))
+            guard self.web === web, !isTVConnected, let lastScreen else { return }
+            callScreen(lastScreen)
+        }
+    }
+
+    /// Ends a cast the browser gave up on. Set before `isCasting` falls, which
+    /// is how `CastFlow` tells this from a film that finished.
+    private func fail(_ reason: String) {
+        guard isCasting else { return }
+        receiverError = reason
+        server.forgetStream()
+        endCast()
+    }
+
+    /// Notices a browser that is gone for good. A closed page says so at once,
+    /// a television switched off never does, and until somebody notices the
+    /// phone is kept from locking.
+    private func watchBrowser() {
+        watcher?.cancel()
+        silence = 0
+        watcher = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled, let self, self.isCasting else { return }
+                self.silence += 5
+                if self.silence >= (self.isTVConnected ? 180 : 60) {
+                    self.fail("The screen stopped answering. Open \(WebReceiver.host) on it to connect again.")
+                    return
+                }
+            }
+        }
+    }
+
+    /// Takes over for a cast to a browser, which is always served from here.
+    private func beginWebCast(title: String, id: String) {
+        round += 1
+        receiverError = nil
+        isCasting = true
+        streamTitle = title
+        lastTitle = title
+        castID = id
+        mode = "proxy"
+        pendingDirect = nil
+        playback = PanuraPlayback()
+        delivered = false
+        stale = true
+        endReports = 0
+        resumeAt = 0
+        server.masterOverride = nil
+        server.remux = nil
+        server.localStream = nil
+        watchBrowser()
+    }
+
+    /// Every stream goes through this phone: a browser cannot send the headers
+    /// a site asks for, and may not read another site's playlist at all.
+    private func castToBrowser(_ item: MediaItem) {
+        beginWebCast(title: item.title, id: item.url.absoluteString)
+        let headers = item.headers.isEmpty ? item.castHeaders : item.headers
+        server.streamURL = item.url
+        server.headers = headers
+        let round = self.round
+        Task {
+            async let file = Self.isFile(item, headers: headers)
+            let subtitles = await serveSubtitles(item.subtitles.filter { !$0.isImage }, headers: headers)
+            let path = await file ? "stream.mp4" : "stream.m3u8"
+            guard self.round == round else { return }
+            let poster = URL(string: Self.posterString(item)).flatMap { server.relayURL(for: $0) }
+            sendToBrowser(path, title: item.title, subtitles: subtitles, poster: poster ?? "")
+        }
+    }
+
+    private func sendToBrowser(
+        _ path: String, title: String, subtitles: [(track: SubtitleTrack, url: URL)], poster: String = ""
+    ) {
+        guard let ip = PanuraCastServer.localIPv4() else {
+            fail("This phone is not on Wi-Fi.")
+            return
+        }
+        // The page keys on the address, and every video arrives at the same few.
+        let nonce = "?v=\(Int(Date().timeIntervalSince1970 * 1000))"
+        var message = CastMessage(type: "stream")
+        message.streamUrl = "http://\(ip):\(PanuraCastServer.httpPort)/\(path)\(nonce)"
+        message.proxyUrl = message.streamUrl
+        message.title = title
+        message.mode = "proxy"
+        message.subtitles = subtitles.map {
+            CastSubtitle(url: $0.url.absoluteString + nonce, label: $0.track.displayName, lang: $0.track.language)
+        }
+        message.poster = poster
+        server.send(message)
+        delivered = true
+    }
+
+    /// Whether `item` is one file rather than a playlist. The page plays the two
+    /// in different ways and goes by the name it is given.
+    private static func isFile(_ item: MediaItem, headers: [String: String]) async -> Bool {
+        switch item.contentType {
+        case "hls": return false
+        case "mp4", "dash": return true
+        default: break
+        }
+        let path = item.url.path.lowercased()
+        if path.hasSuffix(".m3u8") { return false }
+        if item.url.isFileURL || [".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi"].contains(where: { path.hasSuffix($0) }) {
+            return true
+        }
+        var request = URLRequest(url: item.url)
+        request.timeoutInterval = 10
+        for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
+        request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+        guard let (bytes, _) = try? await URLSession.shared.bytes(for: request) else { return false }
+        defer { bytes.task.cancel() }
+        var head = Data()
+        do {
+            for try await byte in bytes {
+                head.append(byte)
+                if head.count == 10 { break }
+            }
+        } catch {
+            return false
+        }
+        // Ten, because a byte-order mark may come first.
+        return !String(decoding: head, as: UTF8.self).contains("#EXTM3U")
+    }
+
+    /// Sends a file being cut into segments as the browser asks. See `LocalStream`.
+    func castLocalStream(_ stream: LocalStream, title: String, subtitles: [(track: SubtitleTrack, url: URL)]) {
+        beginWebCast(title: title, id: "file:segments")
+        server.streamURL = nil
+        server.headers = [:]
+        server.localStream = stream
+        sendToBrowser("local/index.m3u8", title: title, subtitles: subtitles)
     }
 
     /// Stops what is playing but stays discoverable, so the next cast needs no
     /// rediscovery on the TV.
     func stopStream() {
         server.send(CastMessage(type: "stop"))
-        isCasting = false
-        streamTitle = ""
-        mode = ""
-        castID = ""
-        pendingDirect = nil
-        playback = PanuraPlayback()
+        endCast()
     }
 
     // MARK: casting
@@ -291,11 +578,22 @@ final class PanuraCastManager: ObservableObject {
         start()
         guard isServerRunning, let ip = PanuraCastServer.localIPv4() else { return [] }
         let encoding = UserDefaults.standard.string(forKey: "subtitle_encoding") ?? ""
-        var parsed: [(track: SubtitleTrack, cues: [SubtitleCue])] = []
-        for track in tracks.prefix(8) {
-            guard let data = await Self.subtitleData(track.url, headers: headers) else { continue }
-            let cues = await Task.detached { SubtitleParser.cues(from: data, encoding: encoding) }.value
-            if !cues.isEmpty { parsed.append((track, cues)) }
+        // All at once: one slow host should cost its own subtitle, not hold up
+        // the film for every other one in turn.
+        let asked = Array(tracks.prefix(8))
+        var found: [Int: [SubtitleCue]] = [:]
+        await withTaskGroup(of: (Int, [SubtitleCue]).self) { group in
+            for (index, track) in asked.enumerated() {
+                let url = track.url
+                group.addTask {
+                    guard let data = await Self.subtitleData(url, headers: headers) else { return (index, []) }
+                    return (index, SubtitleParser.cues(from: data, encoding: encoding))
+                }
+            }
+            for await (index, cues) in group where !cues.isEmpty { found[index] = cues }
+        }
+        let parsed = asked.enumerated().compactMap { index, track in
+            found[index].map { (track: track, cues: $0) }
         }
         return publishSubtitles(parsed, ip: ip)
     }
@@ -325,7 +623,7 @@ final class PanuraCastManager: ObservableObject {
         return served
     }
 
-    private static func subtitleData(_ url: URL, headers: [String: String]) async -> Data? {
+    private nonisolated static func subtitleData(_ url: URL, headers: [String: String]) async -> Data? {
         if url.isFileURL { return try? Data(contentsOf: url) }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
@@ -359,9 +657,16 @@ final class PanuraCastManager: ObservableObject {
         server.localStream = nil
     }
 
-    func castLocal(file: URL, title: String) {
+    func castLocal(file: URL, title: String, subtitles: [(track: SubtitleTrack, url: URL)] = []) {
         start()
         guard isServerRunning else { return }
+        if target == .web {
+            beginWebCast(title: title, id: file.absoluteString)
+            server.streamURL = file
+            server.headers = [:]
+            sendToBrowser("stream.mp4", title: title, subtitles: subtitles)
+            return
+        }
 
         server.streamURL = file
         // Nothing to replay: the file is on disk, not behind a gate.
@@ -403,6 +708,10 @@ final class PanuraCastManager: ObservableObject {
     func cast(_ item: MediaItem) {
         start()
         guard isServerRunning else { return }
+        if target == .web {
+            castToBrowser(item)
+            return
+        }
 
         server.streamURL = item.url
         // Untrimmed: the TV needs everything the page sent, and the proxy must
@@ -624,11 +933,24 @@ final class PanuraCastManager: ObservableObject {
     // MARK: inbound
 
     private func handle(_ message: CastMessage) {
+        silence = 0
         switch message.type {
         case "ping":
             server.send(CastMessage(type: "pong"))
         case "hello":
             connectedTVName = message.deviceName
+            guard target == .web else { break }
+            browserCaps = Set(message.caps)
+            needsTap = message.needsTap
+            webLink.expecting = nil
+            webLink.error = nil
+            // Only now, not when the socket opened: a video waiting for a
+            // screen goes at once, and what it plays has to be known by then.
+            isTVConnected = true
+        case "ready":
+            needsTap = false
+        case "error" where target == .web:
+            fail(message.error.isEmpty ? "The screen could not play this video." : message.error)
         case "error":
             // The TV could not play what we sent. It is the only party that knows
             // this, and it knows within a second or two — the watchdog's 12s was
@@ -638,6 +960,13 @@ final class PanuraCastManager: ObservableObject {
                 fallBackToProxy(pending.item, proxyURL: pending.proxyURL, why: "TV refused direct")
             }
         case "status":
+            let ended = !message.isLive && message.durationMs > 0 && !message.isPlaying
+                && message.positionMs >= message.durationMs - 1500
+            if target == .web {
+                // Still the video before this one, which has often just ended.
+                guard delivered, !(stale && ended) else { break }
+                stale = false
+            }
             playback = PanuraPlayback(
                 positionMs: message.positionMs,
                 durationMs: message.durationMs,
@@ -655,19 +984,40 @@ final class PanuraCastManager: ObservableObject {
             //
             // A second and a half of slack: the last status before the end
             // rarely lands exactly on the duration.
-            if !playback.isLive, playback.durationMs > 0, !playback.isPlaying,
-               playback.positionMs >= playback.durationMs - 1500 {
+            //
+            // Twice from a browser, which also stands still while it is loading.
+            endReports = ended ? endReports + 1 : 0
+            if endReports >= (target == .web ? 2 : 1) {
                 isCasting = false
                 streamTitle = ""
+            } else if target == .web {
+                if !isCasting, playback.isPlaying, !lastTitle.isEmpty {
+                    // Rewound on the screen after it had finished.
+                    isCasting = true
+                    streamTitle = lastTitle
+                    watchBrowser()
+                }
+                resumeIfReloaded()
             }
         default:
             break
         }
     }
 
+    /// The page was loaded afresh in the middle of a film, and starts it from
+    /// the beginning. Put it back where it was.
+    private func resumeIfReloaded() {
+        guard resumeAt > 0, !playback.isLive, playback.durationMs > 0 else { return }
+        if resumeAt > 10_000, playback.positionMs < 5_000 { seek(toMs: resumeAt) }
+        resumeAt = 0
+    }
+
     private func clientCountChanged(_ count: Int) {
-        isTVConnected = count > 0
+        // A browser counts once it has said hello.
+        if count == 0 || target == .panura { isTVConnected = count > 0 }
         guard count > 0 else {
+            if target == .web, isCasting, playback.positionMs > 0 { resumeAt = playback.positionMs }
+            needsTap = false
             connectedTVName = ""
             playback = PanuraPlayback()
             return
@@ -678,6 +1028,22 @@ final class PanuraCastManager: ObservableObject {
         hello.deviceName = UIDevice.current.name
         server.send(hello)
     }
+}
+
+/// What a cast is sent to over this phone's own server.
+enum CastTarget { case panura, web }
+
+/// Where connecting to a web browser has got to.
+struct WebLink: Equatable {
+    var busy = false
+    var error: String?
+    /// The screen that has been told where this phone is, until it arrives.
+    var expecting: WebScreen?
+    /// It had the site open, so it is on its way. Otherwise the site has to be
+    /// opened on it first.
+    var expectingOpen = false
+    /// "192.168.1.5:8888/4821", for a screen that cannot open the site.
+    var address: String?
 }
 
 /// Why a cast is being served from this phone.

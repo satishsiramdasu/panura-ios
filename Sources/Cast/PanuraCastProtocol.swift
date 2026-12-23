@@ -7,6 +7,7 @@ import Foundation
 /// default and encodes unconditionally.
 struct CastMessage: Codable {
     /// "stream" | "stop" | "ping" | "pong" | "control" | "status" | "hello"
+    /// and, with a web browser only, "bye" | "replaced" | "ready" | "error"
     var type: String
     var streamUrl: String = ""
     var proxyUrl: String = ""
@@ -43,6 +44,25 @@ struct CastMessage: Codable {
     var audioTracks: [CastTrackInfo] = []
     var subtitleTracks: [CastTrackInfo] = []
 
+    // From a web browser only.
+    /// What it can decode beyond the ordinary: "hevc" | "ac3" | "eac3".
+    var caps: [String] = []
+    /// It is waiting for a press before it may play with sound.
+    var needsTap: Bool = false
+    /// Why it could not play the video, ready to show.
+    var error: String = ""
+
+    /// Everything that is ever sent. The three above are left out because a
+    /// Panura TV refuses a message with a field it does not know.
+    private enum CodingKeys: String, CodingKey {
+        case type, streamUrl, proxyUrl, title, headers, mode, subtitles, subtitleHeaders, poster
+        case deviceName, incognito
+        case command, valueLong, valueFloat
+        case positionMs, durationMs, isPlaying, isLive, volume, audioTracks, subtitleTracks
+    }
+
+    private enum BrowserKeys: String, CodingKey { case caps, needsTap, error }
+
     init(type: String) { self.type = type }
 
     /// Hand-written so an absent field takes its default instead of failing the
@@ -70,6 +90,12 @@ struct CastMessage: Codable {
         volume = try c.decodeIfPresent(Float.self, forKey: .volume) ?? 1
         audioTracks = try c.decodeIfPresent([CastTrackInfo].self, forKey: .audioTracks) ?? []
         subtitleTracks = try c.decodeIfPresent([CastTrackInfo].self, forKey: .subtitleTracks) ?? []
+
+        // Lenient: a TV's own "error" must never cost the rest of its message.
+        let browser = try decoder.container(keyedBy: BrowserKeys.self)
+        caps = (try? browser.decodeIfPresent([String].self, forKey: .caps)) ?? []
+        needsTap = (try? browser.decodeIfPresent(Bool.self, forKey: .needsTap)) ?? false
+        error = (try? browser.decodeIfPresent(String.self, forKey: .error)) ?? ""
     }
 }
 

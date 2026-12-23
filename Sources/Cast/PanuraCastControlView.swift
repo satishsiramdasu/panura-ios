@@ -49,6 +49,7 @@ struct PanuraCastControlView: View {
                         posterURL: flow.nowPlaying?.posterURL,
                         posterImage: flow.nowPlaying?.posterImage
                     )
+                    if let browserNote { note(browserNote) }
                     if !playback.isLive { scrubber }
                     transport
                     // Audio, subtitles and volume in one row: three controls
@@ -81,8 +82,31 @@ struct PanuraCastControlView: View {
     /// Worth surfacing: in proxy mode the phone is serving every byte and must
     /// stay on the network.
     private var modeNote: String? {
-        guard !cast.mode.isEmpty else { return nil }
+        // Every video goes that way to a browser, and the notice below says so.
+        guard !cast.mode.isEmpty, cast.target == .panura else { return nil }
         return cast.mode == "direct" ? "Direct" : "Via this phone"
+    }
+
+    /// What somebody has to do at the screen itself before this page works.
+    private var browserNote: String? {
+        guard cast.target == .web else { return nil }
+        if !cast.isTVConnected {
+            return "Waiting for the screen. If it does not come back, open \(WebReceiver.host) on it."
+        }
+        return cast.needsTap ? "Press OK, click or tap on the screen to start playing." : nil
+    }
+
+    private func note(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "hand.tap.fill").font(.system(size: 13))
+            Text(text)
+                .font(.footnote.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(PanuraTheme.accent)
+        .padding(12)
+        .background(PanuraTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
     }
 
     // MARK: scrubber

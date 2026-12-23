@@ -92,6 +92,11 @@ targets:
       # reach the build. Without this the manifest sits in the repo and App
       # Store Connect rejects the upload for not having one.
       - Resources/PrivacyInfo.xcprivacy
+      # The page this phone serves to a web browser it casts to. As a folder,
+      # so the files keep their own names inside the bundle. See WebReceiver.
+      - path: Resources/webcast
+        type: folder
+        buildPhase: resources
       # GoogleService-Info.plist is deliberately NOT a source — see
       # postBuildScripts below.
     info:
@@ -165,11 +170,15 @@ targets:
         # The type must match PanuraCastServer.serviceType and the Android
         # SERVICE_TYPE exactly, minus the trailing dot.
         NSLocalNetworkUsageDescription: >-
-          Panura needs your local network to find and cast to your Panura Android
-          TV, and to open servers you add yourself. Nothing leaves your network.
+          Panura needs your local network to find and cast to your TV or another
+          screen, and to open servers you add yourself.
         NSBonjourServices:
           - _panura._tcp
           - _googlecast._tcp
+        # panura://cast/<code>, behind the QR code on cast.panura.app.
+        CFBundleURLTypes:
+          - CFBundleURLName: panura.web.videoplayer
+            CFBundleURLSchemes: [panura]
         UIBackgroundModes:
           - audio
         # Panura's iOS app in AdMob. Per platform — Android's ~4063324505 is a
@@ -283,6 +292,7 @@ targets:
     scheme:
       testTargets:
         - PanuraScreenshots
+        - PanuraTests
 
   # App Store screenshots, captured in the simulator — see
   # Tests/Screenshots/StoreScreenshots.swift. Not a test suite: nothing here
@@ -300,4 +310,19 @@ targets:
         TEST_TARGET_NAME: PanuraPlayer
         # A UI test bundle is signed and installed like an app. Nothing here
         # ever leaves a simulator, so it wants no team and no entitlements.
+        CODE_SIGNING_ALLOWED: NO
+
+  # Casting to a web browser, tested from inside the app: the real server, the
+  # real page in a web view, and a stand-in for the video site. Run by
+  # .github/workflows/ios-tests.yml, on demand.
+  PanuraTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests/Unit
+    dependencies:
+      - target: PanuraPlayer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: panura.web.videoplayer.tests
         CODE_SIGNING_ALLOWED: NO

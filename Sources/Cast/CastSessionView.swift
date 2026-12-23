@@ -247,7 +247,7 @@ struct CastSessionView: View {
                     .buttonStyle(.plain)
                 }
             }
-            Text("Chromecast plays one language at a time. Surround tracks are sent as stereo.")
+            Text("This screen plays one language at a time. Surround tracks are sent as stereo.")
                 .font(.footnote)
                 .foregroundStyle(PanuraTheme.onSurfaceVariant)
                 .multilineTextAlignment(.center)
@@ -266,13 +266,16 @@ struct CastSessionView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.largeTitle)
                 .foregroundStyle(.orange)
-            Text("That did not reach the TV").font(.headline)
+            Text("That did not play").font(.headline)
             Text(message)
                 .font(.footnote)
                 .foregroundStyle(PanuraTheme.onSurfaceVariant)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Close") { flow.cancel() }
+            Button("Close") {
+                flow.cancel()
+                dismiss()
+            }
                 .buttonStyle(.borderedProminent)
                 .tint(PanuraTheme.accent)
         }
@@ -606,6 +609,9 @@ struct PhoneRelayNotice: View {
     @MainActor
     static func reason(panura: PanuraCastManager, chromecast: CastManager) -> String? {
         if panura.isCasting, panura.mode == "proxy" {
+            if panura.target == .web, !panura.castID.hasPrefix("file:") {
+                return "A web browser gets every video through your phone."
+            }
             return panura.castID.hasPrefix("file:")
                 ? PhoneRelay.file.reason
                 : "This video can't be opened by the TV directly, so it is passing through your phone."

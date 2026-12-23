@@ -36,13 +36,28 @@ struct FAQView: View {
         Entry(
             question: "Which TVs can I cast to?",
             answer: """
-            Two kinds. Any Chromecast, or a Google TV / Android TV with \
-            Chromecast built in. And any Android TV running the Panura app, \
-            which appears as its own device.
+            Any Android TV running the Panura app, any Chromecast or TV with \
+            Chromecast built in, and any other screen with a web browser.
 
-            Panura on Android TV is the better of the two. It runs the same \
+            Panura on Android TV is the best of the three. It runs the same \
             player as this app, so it plays what this app plays — including \
             formats a Chromecast refuses.
+            """
+        ),
+        Entry(
+            question: "My TV only has a web browser. Can I cast to it?",
+            answer: """
+            Yes, and to a laptop or a tablet too. Open cast.panura.app in its \
+            browser, then in Panura tap the TV icon, Web browser, and type the \
+            code the screen shows. Press OK or tap once on the screen when it \
+            asks: browsers want that before they play sound.
+
+            The arrow keys on a TV remote seek and change the volume, and OK \
+            pauses. Everything is on your phone as well.
+
+            Keep Panura open and your phone unlocked while it plays, because the \
+            video passes through it. Some older TV browsers cannot play every \
+            video.
             """
         ),
         Entry(
@@ -81,8 +96,9 @@ struct FAQView: View {
             network and awake for as long as it plays. Locking it or leaving \
             Wi-Fi ends the video.
 
-            A video from a website is different: there the TV fetches it \
-            directly, and the phone is only the remote control.
+            A video from a website is different: there the TV usually fetches \
+            it directly, and the phone is only the remote control. A web \
+            browser is the exception, and gets everything through the phone.
             """
         ),
         Entry(

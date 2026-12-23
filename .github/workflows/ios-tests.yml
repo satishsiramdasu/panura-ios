@@ -1,0 +1,74 @@
+name: iOS Tests
+
+# The unit tests, in the simulator. On demand only, like every workflow here:
+# macOS minutes bill at 10x.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Developer/Xcode/DerivedData/**/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('project.yml', 'Packages/**/Package.swift') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install XcodeGen
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Resolve Swift packages
+        run: |
+          for n in 1 2 3; do
+            xcodebuild -resolvePackageDependencies -project PanuraPlayer.xcodeproj && exit 0
+            echo "resolve failed, retry $n"; sleep 15
+          done
+          exit 1
+
+      - name: Test
+        run: |
+          set -o pipefail
+          mkdir -p build
+          # The clip the player page is asked to play. Drawn, not downloaded.
+          swift Tools/make-demo-clip.swift Resources/screenshot-demo.mp4 14
+          xcodebuild \
+            -project PanuraPlayer.xcodeproj \
+            -scheme PanuraPlayer \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,name=iPhone 16 Pro Max" \
+            -only-testing:PanuraTests \
+            test 2>&1 | tee build/xcodebuild.log
+
+      # As annotations, which can be read without signing in.
+      - name: Report results
+        if: always()
+        run: |
+          grep -E "^Test Case .*(passed|failed)|Executed .* tests" build/xcodebuild.log | sort -u | head -40 \
+            | paste -sd '~' - | sed 's/%/%25/g; s/~/%0A/g; s/^/::notice title=tests::/' || true
+      - name: Report errors (1-10)
+        if: failure()
+        run: bash .github/scripts/annotate-errors.sh 0
+      - name: Report errors (11-20)
+        if: failure()
+        run: bash .github/scripts/annotate-errors.sh 10
