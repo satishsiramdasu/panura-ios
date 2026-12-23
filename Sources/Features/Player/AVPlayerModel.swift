@@ -1248,7 +1248,8 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         let e = elapsedSeconds, total = totalSeconds
         if total > 0, e > 15, e < total - 15 {
             UserDefaults.standard.set(e, forKey: Self.resumeKey(item.url))
-        } else {
+        } else if total > 0 {
+            // Not one that never loaded: it still has the place it was to start from.
             UserDefaults.standard.removeObject(forKey: Self.resumeKey(item.url))
         }
         BrowsingStore.shared.updateWatching(url: item.url, position: e, duration: total)

@@ -15,6 +15,10 @@ final class VLCPlayerModel: NSObject, ObservableObject {
     /// The last place playback reported, and how long the video was then. Once
     /// it stops libVLC no longer says either.
     private var reached = (ms: 0, total: 0)
+    /// Set while a video is being opened, until it moves: libVLC goes on giving
+    /// the time and length of the one before, which would mark an episode closed
+    /// while it loads as watched. Where the new one starts, and that old time.
+    private var opening: (at: Double, old: Int32)?
     @Published var position: Float = 0          // 0...1
     @Published var displayTitle = ""        // current item title (updates on next/prev)
     @Published var elapsed = "0:00"
@@ -304,6 +308,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         lengthMs = 0
         reached = (0, 0)
         hasEnded = false
+        opening = (openAtSeconds ?? pendingResumeSeconds ?? 0, player.time.intValue)
         applyHeaders(item.headers, to: media)     // belt-and-braces for the direct path
         // Opened at a time rather than seeked to after it starts: see `watchSeek`.
         if let at = openAtSeconds {
@@ -422,7 +427,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
     /// Re-open the current item at the current playhead — used when a subtitle
     /// size/color change needs to take effect immediately.
     func reopenPreservingPosition() {
-        let atSeconds = Double(player.time.intValue) / 1000
+        let atSeconds = elapsedSeconds
         pendingResumeSeconds = atSeconds > 2 ? atSeconds : nil
         resumeApplied = false
         let speed = rate
@@ -662,7 +667,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         let rotated = videoIsQuarterRotated()
         if let rotated {
             if rotated { portrait.toggle() }
-        } else if !portrait, elapsedSeconds < 3 {
+        } else if !portrait, opening != nil || elapsedSeconds < 3 {
             // Landscape dimensions + unknown rotation is the ambiguous case (could
             // be a rotated-portrait clip). Network streams parse track metadata
             // lazily, so wait a beat for the rotation flag before committing —
@@ -908,6 +913,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         if let media = player.media, media.length.intValue > 0 {
             return Self.unwrapped(Int(media.length.intValue))
         }
+        guard opening == nil else { return 0 }
         let remaining: VLCTime? = player.remainingTime
         return Self.unwrapped(Int(player.time.intValue) + abs(Int(remaining?.intValue ?? 0)))
     }
@@ -920,7 +926,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         while value > tsClockWrapMs { value -= tsClockWrapMs }
         return value
     }
-    var elapsedSeconds: Double { Double(player.time.intValue) / 1000 }
+    var elapsedSeconds: Double { opening?.at ?? Double(player.time.intValue) / 1000 }
 
     static func clock(_ seconds: Double) -> String { fmt(Int32(max(0, seconds) * 1000)) }
 
@@ -929,10 +935,9 @@ final class VLCPlayerModel: NSObject, ObservableObject {
     /// Populate the Now Playing card. VLC (unlike AVPlayer) never does this for
     /// us, which is why no media notification appeared.
     private func updateNowPlaying() {
-        let elapsedMs = Int(player.time.intValue)
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: (item?.title.isEmpty == false ? item!.title : "Panura"),
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(elapsedMs) / 1000,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsedSeconds,
             MPNowPlayingInfoPropertyPlaybackRate: player.isPlaying ? Double(player.rate) : 0,
         ]
         let durationMs = self.durationMs
@@ -1046,7 +1051,8 @@ final class VLCPlayerModel: NSObject, ObservableObject {
 
     private func saveResume() {
         // Its end is written down, and libVLC no longer says where it was.
-        guard !hasEnded else { return }
+        // One that never got going leaves the place it was to start from alone.
+        guard !hasEnded, opening == nil else { return }
         saveResume(at: elapsedSeconds, of: totalSeconds)
     }
 
@@ -1306,6 +1312,8 @@ extension VLCPlayerModel: VLCMediaPlayerDelegate {
 
     nonisolated func mediaPlayerTimeChanged(_ aNotification: Notification) {
         Task { @MainActor in
+            if let old = opening?.old, old != 0, player.time.intValue == old { return }
+            opening = nil
             let elapsedMs = Int(player.time.intValue)
             let totalMs = durationMs
             // A live channel has no end to reach: its length is where it stands.

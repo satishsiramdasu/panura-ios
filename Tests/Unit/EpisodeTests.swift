@@ -123,7 +123,7 @@ final class EpisodeTests: XCTestCase {
     // MARK: what is remembered
 
     private func show(_ scheme: String, _ key: String) -> ShowQueue {
-        ShowQueue(key: key, name: "Show", episodes: (1...3).map { number in
+        ShowQueue(key: key, name: "Show", episodes: (1...3).map { (number: Int) in
             ShowEpisode(
                 url: "\(scheme)://test.invalid/\(key)/\(number)",
                 title: Episodes.title(show: "Show \(key)", season: 1, number: number, name: ""),
@@ -234,10 +234,32 @@ final class EpisodeTests: XCTestCase {
         XCTAssertTrue(model.hasEnded)
 
         model.replay()
+        if model is VLCPlayerModel {
+            // libVLC still has the end of the last playing to say.
+            XCTAssertLessThan(model.elapsedSeconds, 1)
+        }
         await until(40) { !model.hasEnded && model.isPlaying && model.elapsedSeconds > 0.3 }
         XCTAssertFalse(model.hasEnded)
         XCTAssertTrue(model.isPlaying)
         XCTAssertLessThan(model.elapsedSeconds, model.totalSeconds - 2)
+    }
+
+    /// Closed while it was still loading: the place it was to go on from stays.
+    private func keepsItsPlaceUnlessPlayed<Model: PlayerEngine>(_ model: Model) throws {
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:9/\(UUID().uuidString).mp4"))
+        defer {
+            ResumePosition.forget(url.absoluteString)
+            BrowsingStore.shared.removeWatching(url: url.absoluteString)
+        }
+        ResumePosition.save(1200, for: url.absoluteString)
+        model.start(item: MediaItem(title: "Film", url: url), into: model.makeVideoView())
+        model.stop()
+        XCTAssertEqual(ResumePosition.seconds(url.absoluteString), 1200)
+    }
+
+    func testAVideoClosedBeforeItLoadsKeepsItsPlace() throws {
+        try keepsItsPlaceUnlessPlayed(AVPlayerModel())
+        try keepsItsPlaceUnlessPlayed(VLCPlayerModel())
     }
 
     func testAppleSaysWhenAVideoHasEnded() async throws { try await playsToItsEnd(AVPlayerModel()) }
