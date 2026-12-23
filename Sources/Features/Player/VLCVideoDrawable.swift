@@ -108,6 +108,9 @@ extension VLCVideoDrawable: VLCPictureInPictureMediaControlling {
 /// view of its own and only that is scaled. A view between them rather than a
 /// transform on libVLC's: it sets that view's `frame` whenever the picture
 /// changes size, which is undefined on a view with a transform.
+///
+/// And it raises the subtitles, by moving their view: libVLC's own margin can
+/// only be set before a player is made. Text a file puts at the top moves too.
 final class VLCVideoContainerView: UIView {
     var onLayout: ((CGSize) -> Void)?
     private var lastReported: CGSize = .zero
@@ -117,6 +120,10 @@ final class VLCVideoContainerView: UIView {
         view.isUserInteractionEnabled = false
         return view
     }()
+    /// How far the subtitles are raised, as a part of the height.
+    var subtitleRaise: CGFloat = 0 {
+        didSet { if subtitleRaise != oldValue { holdPicture() } }
+    }
     private var zoom: CGFloat = 1
     private var pan: CGSize = .zero
     /// A picture on its way back to the middle glides there, also while the
@@ -139,8 +146,9 @@ final class VLCVideoContainerView: UIView {
     /// Left alone until the first zoom, so a video never zoomed is as libVLC
     /// set it up.
     func holdPicture() {
-        guard zoom != 1 || pan != .zero || picture.superview != nil,
-              let output = subviews.last else { return }
+        guard let output = subviews.last else { return }
+        raiseSubtitles()
+        guard zoom != 1 || pan != .zero || picture.superview != nil else { return }
         let drawn = output.subviews.filter { $0 !== picture && !Self.isSubtitles($0) }
         if picture.superview !== output { output.insertSubview(picture, at: 0) }
         if !drawn.isEmpty {
@@ -155,6 +163,13 @@ final class VLCVideoContainerView: UIView {
         NSStringFromClass(type(of: view)).contains("Subpicture")
     }
 
+    private func raiseSubtitles() {
+        let raised = CGAffineTransform(translationX: 0, y: -subtitleRaise * bounds.height)
+        for view in subviews.last?.subviews ?? [] where Self.isSubtitles(view) && view.transform != raised {
+            view.transform = raised
+        }
+    }
+
     private func layoutPicture() {
         guard let output = picture.superview else { return }
         picture.bounds = CGRect(origin: .zero, size: output.bounds.size)
@@ -165,6 +180,7 @@ final class VLCVideoContainerView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         layoutPicture()
+        raiseSubtitles()
         let size = bounds.size
         guard size.height > 1,
               abs(size.height - lastReported.height) > 1 || abs(size.width - lastReported.width) > 1

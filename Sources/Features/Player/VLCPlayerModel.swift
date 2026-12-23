@@ -63,7 +63,9 @@ final class VLCPlayerModel: NSObject, ObservableObject {
     typealias Quality = PlayerQuality
     typealias AspectMode = PlayerAspectMode
 
-    let player = VLCMediaPlayer()
+    private(set) var player: VLCMediaPlayer
+    /// The subtitle look `player` was made with; see `rendererOptions`.
+    private var playerOptions: [String]
     /// The player's video view, which libVLC's own output view sits inside.
     private(set) weak var drawableView: UIView?
     /// What libVLC is actually handed as its drawable — see `VLCVideoDrawable`.
@@ -139,6 +141,68 @@ final class VLCPlayerModel: NSObject, ObservableObject {
     }
 
     // MARK: start
+
+    override init() {
+        let options = Self.rendererOptions()
+        playerOptions = options
+        player = Self.makePlayer(options)
+        super.init()
+    }
+
+    /// A player with options of its own gets a libVLC of its own, so the default
+    /// look goes without.
+    private static func makePlayer(_ options: [String]) -> VLCMediaPlayer {
+        options.isEmpty ? VLCMediaPlayer() : VLCMediaPlayer(options: options)
+    }
+
+    /// The subtitle look, as far as libVLC's text renderer draws it. In libVLC 4
+    /// that renderer belongs to the player, not to the media, and an option on
+    /// the media never reaches it: it takes these when the player is made.
+    /// Only what differs from libVLC's own defaults.
+    private static func rendererOptions() -> [String] {
+        let defaults = UserDefaults.standard
+        var options: [String] = []
+        let color = defaults.object(forKey: "subtitle_color") as? Int ?? 0xFFFFFF
+        if color != 0xFFFFFF { options.append("--freetype-color=\(color)") }
+        // A soft outline keeps white text legible over bright frames. At 0 the
+        // renderer draws none, which is what "None" in Settings means.
+        let outline = defaults.object(forKey: "subtitle_outline") as? Int ?? 4
+        if outline != 4 { options.append("--freetype-outline-thickness=\(outline)") }
+        if defaults.bool(forKey: "subtitle_bold") { options.append("--freetype-bold") }
+        if let font = defaults.string(forKey: "subtitle_font"), !font.isEmpty {
+            options.append("--freetype-font=\(font)")
+        }
+        // Opaque black box behind the glyphs for readability.
+        if defaults.bool(forKey: "subtitle_background") {
+            options.append("--freetype-background-opacity=255")
+        }
+        return options
+    }
+
+    /// Another player, when the subtitle look is no longer the one it was made
+    /// with. Everything that belongs to a player moves over; what belongs to the
+    /// media is set again as that opens.
+    private func renewPlayerIfRestyled() {
+        let options = Self.rendererOptions()
+        guard options != playerOptions else { return }
+        let old = player
+        old.delegate = nil
+        old.drawable = nil
+        old.stop()
+        // Stopping is not instant, and it ends on the main thread.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { withExtendedLifetime(old) {} }
+
+        playerOptions = options
+        player = Self.makePlayer(options)
+        pipAvailable = false
+        videoDrawable?.player = player
+        player.drawable = videoDrawable
+        player.delegate = self
+        if vlcEqualizer != nil {
+            vlcEqualizer = nil
+            setEqualizer(equalizer)
+        }
+    }
 
     func start(item: MediaItem, into view: UIView) {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
@@ -231,6 +295,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
             failure = "This stream could not be opened."
             return
         }
+        renewPlayerIfRestyled()
         lengthMs = 0
         applyHeaders(item.headers, to: media)     // belt-and-braces for the direct path
         // Opened at a time rather than seeked to after it starts: see `watchSeek`.
@@ -301,36 +366,16 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         media.addOption(":mkv-seek-percent")
     }
 
-    /// Subtitle look — set at media-open time (libVLC's text renderer reads these
-    /// on start). Live changes re-open the media via `reopenPreservingPosition`.
+    /// How a subtitle file is read. The decoder belongs to the media, so these go
+    /// on it; the look is the player's, see `rendererOptions`. Live changes
+    /// re-open the media via `reopenPreservingPosition`.
     private func applySubtitleStyle(to media: VLCMedia) {
         let defaults = UserDefaults.standard
-        let color = defaults.object(forKey: "subtitle_color") as? Int ?? 0xFFFFFF
-        let background = defaults.bool(forKey: "subtitle_background")   // default off
-        let bold = defaults.bool(forKey: "subtitle_bold")               // default off
-        let outline = defaults.object(forKey: "subtitle_outline") as? Int ?? 4
-        let font = defaults.string(forKey: "subtitle_font") ?? ""
         let encoding = defaults.string(forKey: "subtitle_encoding") ?? ""
         // Default ON: a subtitle file that carries its own styling usually
         // carries it for a reason — positioning for signs, colours per speaker.
         let embedded = defaults.object(forKey: "subtitle_embedded_styles") as? Bool ?? true
 
-        // Relative, not absolute. `freetype-fontsize` is a pixel height in the
-        // rendered picture, so 16 or 24 of them meant something different for
-        // every source resolution — and on most of them, far too big. This is
-        // libVLC's own normal size (video height / 16), the same one VLC ships
-        // with, and the user's choice is applied on top of it live through
-        // `currentSubTitleFontScale`. Which also means changing the size no
-        // longer reopens the media.
-        media.addOption(":freetype-rel-fontsize=16")
-        media.addOption(":freetype-color=\(color)")
-        // A soft outline keeps white text legible over bright frames. At 0 the
-        // renderer draws none, which is what "None" in Settings means.
-        media.addOption(":freetype-outline-thickness=\(outline)")
-        media.addOption(bold ? ":freetype-bold" : ":no-freetype-bold")
-        if !font.isEmpty {
-            media.addOption(":freetype-font=\(font)")
-        }
         if !encoding.isEmpty {
             // Auto-detection handles UTF-8 and little else; a Windows-1256 Arabic
             // .srt renders as mojibake until it is told what it is.
@@ -339,27 +384,17 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         // `subsdec-formatted` is what honours ASS/SSA styling. Off, every line
         // is drawn in the style set above — which is the point of turning it off.
         media.addOption(embedded ? ":subsdec-formatted" : ":no-subsdec-formatted")
-        if background {
-            // Opaque black box behind the glyphs for readability.
-            media.addOption(":freetype-background-opacity=255")
-            media.addOption(":freetype-background-color=0")
-        }
         openedSubtitleStyle = Self.subtitleStyleKey()
     }
 
-    /// Everything about subtitles that libVLC can only read when media opens.
-    /// Size is deliberately absent — it is live now.
+    /// Everything about subtitles that takes reopening the media. Size and
+    /// position are deliberately absent — they are live.
     private static func subtitleStyleKey() -> String {
         let d = UserDefaults.standard
-        return [
-            String(d.object(forKey: "subtitle_color") as? Int ?? 0xFFFFFF),
-            String(d.bool(forKey: "subtitle_background")),
-            String(d.bool(forKey: "subtitle_bold")),
-            String(d.object(forKey: "subtitle_outline") as? Int ?? 4),
-            d.string(forKey: "subtitle_font") ?? "",
+        return (rendererOptions() + [
             d.string(forKey: "subtitle_encoding") ?? "",
             String(d.object(forKey: "subtitle_embedded_styles") as? Bool ?? true),
-        ].joined(separator: "|")
+        ]).joined(separator: "|")
     }
 
     /// Re-opens through the relay after a direct attempt failed. Returns false
@@ -1338,6 +1373,8 @@ extension VLCPlayerModel: PlayerEngine {
         let chosen = Double(size) / 24
         player.currentSubTitleFontScale =
             Float(chosen * PlayerSubtitleScale.factor(videoHeight: videoHeightPoints))
+        (drawableView as? VLCVideoContainerView)?.subtitleRaise =
+            CGFloat(SubtitlePosition.current - SubtitlePosition.standard) / 100
     }
 
     /// A subtitle setting changed.

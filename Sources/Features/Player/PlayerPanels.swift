@@ -244,6 +244,8 @@ private struct SubtitlePanel<Model: PlayerEngine>: View {
     @AppStorage("subtitle_background") private var background = false
     @AppStorage("subtitle_bold") private var bold = false
     @AppStorage("subtitle_font") private var font = ""
+    @AppStorage("subtitle_outline") private var outline = 4
+    @AppStorage(SubtitlePosition.key) private var position = SubtitlePosition.standard
     @AppStorage("subtitle_encoding") private var encoding = ""
     @AppStorage("subtitle_embedded_styles") private var embeddedStyles = true
 
@@ -331,7 +333,24 @@ private struct SubtitlePanel<Model: PlayerEngine>: View {
                 },
                 action: { color = $0 }
             )
+            PanelText(title: "Subtitle outline").padding(.top, 12).padding(.bottom, 8)
+            PanelChips(
+                values: [0, 2, 4, 8],
+                columns: 2,
+                selected: outline,
+                label: { [0: "None", 2: "Thin", 4: "Medium", 8: "Thick"][$0] ?? "" },
+                action: { outline = $0 }
+            )
             PanelToggle(title: "Subtitle background", isOn: $background).padding(.top, 6)
+            PanelStepper(
+                title: "Subtitle position",
+                note: "Height above the bottom of the screen",
+                value: "\(position)%",
+                canReset: position != SubtitlePosition.standard,
+                onMinus: { position = SubtitlePosition.moved(position, up: false) },
+                onPlus: { position = SubtitlePosition.moved(position, up: true) },
+                onReset: { position = SubtitlePosition.standard }
+            )
             PanelToggle(
                 title: "Embedded styles",
                 note: "Use the fonts, colours and positions a subtitle file carries",

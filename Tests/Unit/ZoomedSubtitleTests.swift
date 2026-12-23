@@ -2,14 +2,22 @@ import AVFoundation
 import XCTest
 @testable import PanuraPlayer
 
-/// Zoomed, subtitles stay on the screen instead of leaving it with the picture.
+/// Zoomed, subtitles stay on the screen instead of leaving it with the picture;
+/// and the look and the position chosen for them are the ones drawn.
 @MainActor
 final class ZoomedSubtitleTests: XCTestCase {
     private let line = "Still on the screen"
     private var surface: UIView?
     private var files: [URL] = []
 
+    private let settings = ["subtitle_color", "subtitle_background", "subtitle_outline", "subtitle_bold", SubtitlePosition.key]
+
+    override func setUp() async throws {
+        settings.forEach(UserDefaults.standard.removeObject)
+    }
+
     override func tearDown() async throws {
+        settings.forEach(UserDefaults.standard.removeObject)
         surface?.removeFromSuperview()
         files.forEach { try? FileManager.default.removeItem(at: $0) }
     }
@@ -51,6 +59,41 @@ final class ZoomedSubtitleTests: XCTestCase {
         XCTAssertEqual(picture.convert(picture.bounds, to: container).width, 300, accuracy: 3)
     }
 
+    func testVLCDrawsTheChosenLookAndPosition() async throws {
+        let defaults = UserDefaults.standard
+        defaults.set(0x00FFFF, forKey: "subtitle_color")
+        let model = VLCPlayerModel()
+        defer { model.stop() }
+        let container = try XCTUnwrap(show(model.makeVideoView()) as? VLCVideoContainerView)
+        model.start(item: MediaItem(title: "Clip", url: try clip(), isLocal: true), into: container)
+        await until(40) { model.elapsedSeconds > 0.3 }
+        let file = temporary("srt")
+        try "1\n00:00:00,000 --> 00:00:14,000\n\(line)\n".write(to: file, atomically: true, encoding: .utf8)
+        model.addSubtitle(file: file)
+        func subtitles() -> UIView? { container.subviews.last?.subviews.first(where: VLCVideoContainerView.isSubtitles) }
+        func share(_ color: Int) -> Double { subtitles().map { self.share(of: color, in: $0) } ?? 0 }
+        await until(20) { share(0x00FFFF) > 0.01 }
+        XCTAssertGreaterThan(share(0x00FFFF), 0.01, "not cyan")
+
+        // Changed while playing: another player, the same place and track.
+        let first = model.player
+        defaults.set(0xFFFF00, forKey: "subtitle_color")
+        defaults.set(true, forKey: "subtitle_background")
+        model.subtitleStyleChanged()
+        XCTAssertFalse(model.player === first)
+        await until(30) { share(0xFFFF00) > 0.01 && share(0x000000) > 0.2 }
+        XCTAssertGreaterThan(share(0xFFFF00), 0.01, "not yellow")
+        XCTAssertGreaterThan(share(0x000000), 0.2, "no box behind it")
+        XCTAssertNil(model.failure)
+
+        let text = try XCTUnwrap(subtitles())
+        let before = text.convert(text.bounds, to: container).minY
+        defaults.set(SubtitlePosition.standard + 20, forKey: SubtitlePosition.key)
+        model.subtitleStyleChanged()
+        let after = text.convert(text.bounds, to: container).minY
+        XCTAssertEqual(before - after, container.bounds.height * 0.2, accuracy: 1)
+    }
+
     func testApplePlayerHandsItsSubtitlesOverWhileZoomed() async throws {
         let model = AVPlayerModel()
         defer { model.stop() }
@@ -69,9 +112,39 @@ final class ZoomedSubtitleTests: XCTestCase {
 
         model.placePicture(zoom: 1, pan: .zero)
         XCTAssertNil(model.overlaySubtitle)
+
+        UserDefaults.standard.set(40, forKey: SubtitlePosition.key)
+        model.subtitleStyleChanged()
+        XCTAssertEqual(model.overlaySubtitle, line, "moved subtitles are drawn over the picture")
     }
 
     // MARK: helpers
+
+    /// How much of the drawn subtitle is this colour, 0...1.
+    private func share(of color: Int, in subtitles: UIView) -> Double {
+        var hits = 0, all = 0
+        for layer in subtitles.layer.sublayers ?? [] {
+            guard let contents = layer.contents,
+                  CFGetTypeID(contents as CFTypeRef) == CGImage.typeID else { continue }
+            let image = contents as! CGImage
+            var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            pixels.withUnsafeMutableBytes { bytes in
+                CGContext(
+                    data: bytes.baseAddress, width: image.width, height: image.height,
+                    bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            }
+            all += image.width * image.height
+            for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 3] > 240 {
+                let near = abs(Int(pixels[i]) - (color >> 16 & 0xFF)) < 40
+                    && abs(Int(pixels[i + 1]) - (color >> 8 & 0xFF)) < 40
+                    && abs(Int(pixels[i + 2]) - (color & 0xFF)) < 40
+                if near { hits += 1 }
+            }
+        }
+        return all == 0 ? 0 : Double(hits) / Double(all)
+    }
 
     private func show(_ view: UIView) -> UIView {
         view.frame = CGRect(x: 0, y: 0, width: 400, height: 225)

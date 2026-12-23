@@ -4,8 +4,9 @@ import SwiftUI
 /// two entries that mean nothing here (system caption style is an Android
 /// accessibility service, and its font list is the system's font directory).
 ///
-/// VLC reads every value when media opens (`VLCPlayerModel.applySubtitleStyle`),
-/// and the player's own sheet re-opens the media for the few it offers. The
+/// VLC reads the look when its player is made and the rest when media opens (see
+/// `VLCPlayerModel.rendererOptions`), so a change while playing re-opens the
+/// media; size and position apply live. The
 /// Apple player applies them live: as text style rules for subtitles inside the
 /// stream, and through `SubtitleOverlay` for files sniffed from the page.
 struct SubtitlePreferencesView: View {
@@ -15,6 +16,7 @@ struct SubtitlePreferencesView: View {
     @AppStorage("subtitle_bold") private var bold = false
     @AppStorage("subtitle_outline") private var outline = 4
     @AppStorage("subtitle_font") private var font = ""
+    @AppStorage(SubtitlePosition.key) private var position = SubtitlePosition.standard
     @AppStorage("subtitle_encoding") private var encoding = ""
     @AppStorage("subtitle_embedded_styles") private var embeddedStyles = true
     @AppStorage("preferred_subtitle_language") private var preferredLanguage = ""
@@ -92,6 +94,13 @@ struct SubtitlePreferencesView: View {
                     icon: "bold",
                     isOn: $bold
                 )
+                Stepper(value: $position, in: SubtitlePosition.range, step: SubtitlePosition.step) {
+                    PreferenceLabel(
+                        title: "Position",
+                        description: "\(position)% up from the bottom",
+                        icon: "arrow.up.and.down"
+                    )
+                }
             }
 
             Section {

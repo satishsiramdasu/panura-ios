@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// How far subtitles sit above the bottom of the screen, in percent of its
+/// height. The same scale and starting point as on Android.
+enum SubtitlePosition {
+    static let key = "subtitle_position"
+    static let standard = 8
+    static let range = 0...80
+    static let step = 2
+
+    static var current: Int {
+        UserDefaults.standard.object(forKey: key) as? Int ?? standard
+    }
+
+    static func moved(_ value: Int, up: Bool) -> Int {
+        min(range.upperBound, max(range.lowerBound, value + (up ? step : -step)))
+    }
+}
+
 /// Subtitle text drawn over the video, in the look set in Settings → Subtitles.
 ///
 /// For engines that do not draw a file's subtitles into the picture — the Apple
@@ -10,9 +27,11 @@ import SwiftUI
 /// player's subtitle sheet shows on the very next frame with no reopen.
 struct SubtitleOverlay: View {
     let text: String?
-    /// Extra space underneath while the controls are showing, so a line is
-    /// never drawn beneath the bottom bar.
-    let lift: CGFloat
+    /// Height at the bottom to stay clear of: the controls, while they show.
+    /// A line that sits higher anyway does not move for them.
+    var clear: CGFloat = 0
+    /// Moved up by this much on top of its position.
+    var lift: CGFloat = 0
 
     @AppStorage("subtitle_size") private var size = 24
     @AppStorage("subtitle_color") private var color = 0xFFFFFF
@@ -20,18 +39,21 @@ struct SubtitleOverlay: View {
     @AppStorage("subtitle_bold") private var bold = false
     @AppStorage("subtitle_outline") private var outline = 4
     @AppStorage("subtitle_font") private var font = ""
+    @AppStorage(SubtitlePosition.key) private var position = SubtitlePosition.standard
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            if let text, !text.isEmpty {
-                line(text)
+        GeometryReader { screen in
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                if let text, !text.isEmpty {
+                    line(text)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 32)
+            .padding(.bottom, max(screen.size.height * CGFloat(position) / 100, clear) + lift)
+            .animation(.easeOut(duration: 0.2), value: clear)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, 32)
-        .padding(.bottom, 20 + lift)
-        .animation(.easeOut(duration: 0.2), value: lift)
         .allowsHitTesting(false)
     }
 

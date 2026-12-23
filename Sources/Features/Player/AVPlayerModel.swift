@@ -45,8 +45,8 @@ final class PlayerLayerView: UIView {
 /// styled from Settings through text style rules. Files sniffed from the page —
 /// SRT, WebVTT, ASS, TTML — are fetched and timed here and drawn by
 /// `SubtitleOverlay`, where outline, font and the delay control all apply. The
-/// stream's own go there too while the picture is zoomed: AVPlayer draws them
-/// into the picture, and they would leave the screen with it.
+/// stream's own go there too while the picture is zoomed or subtitles are moved:
+/// AVPlayer draws them into the picture, where the file wants them.
 @MainActor
 final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     /// Through the session, so a player screen rebuilt after Picture in
@@ -808,12 +808,12 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         if text != overlaySubtitle { overlaySubtitle = text }
     }
 
-    // MARK: the stream's own subtitles, while zoomed
+    // MARK: the stream's own subtitles, while zoomed or moved
 
     /// Only on this screen: Picture in Picture and AirPlay show AVPlayer's own
     /// picture, without anything drawn over it here.
     private var drawsStreamSubtitles: Bool {
-        abs(pinchZoom * pictureScale - 1) > 0.001
+        (abs(pinchZoom * pictureScale - 1) > 0.001 || SubtitlePosition.current != SubtitlePosition.standard)
             && !isPictureInPictureActive && !player.isExternalPlaybackActive
     }
 
@@ -851,6 +851,7 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
 
     func subtitleStyleChanged() {
         if let current = player.currentItem { applySubtitleStyle(to: current) }
+        streamSubtitlesMayMove()
         let encoding = UserDefaults.standard.string(forKey: "subtitle_encoding") ?? ""
         if currentSubtitleId >= Self.sidecarBase, encoding != sidecarEncoding {
             selectSubtitle(currentSubtitleId)
@@ -903,6 +904,10 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         ]
         if bold { attributes[kCMTextMarkupAttribute_BoldStyle as String] = true }
         if !font.isEmpty { attributes[kCMTextMarkupAttribute_FontFamilyName as String] = font }
+        let outline = defaults.object(forKey: "subtitle_outline") as? Int ?? 4
+        attributes[kCMTextMarkupAttribute_CharacterEdgeStyle as String] = outline > 0
+            ? kCMTextMarkupCharacterEdgeStyle_Uniform
+            : kCMTextMarkupCharacterEdgeStyle_None
         if background {
             attributes[kCMTextMarkupAttribute_BackgroundColorARGB as String] = [1.0, 0.0, 0.0, 0.0]
         }

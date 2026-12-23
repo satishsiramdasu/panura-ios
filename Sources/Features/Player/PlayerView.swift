@@ -86,6 +86,8 @@ struct PlayerView<Model: PlayerEngine>: View {
     @AppStorage("subtitle_font") private var subtitleFont = ""
     @AppStorage("subtitle_encoding") private var subtitleEncoding = ""
     @AppStorage("subtitle_embedded_styles") private var subtitleEmbedded = true
+    @AppStorage("subtitle_outline") private var subtitleOutline = 4
+    @AppStorage(SubtitlePosition.key) private var subtitlePosition = SubtitlePosition.standard
     @AppStorage("preferred_audio_language") private var preferredAudioLang = ""
     @AppStorage("preferred_subtitle_language") private var preferredSubtitleLang = ""
     // Which gestures are live, and how far a drag has to travel. Off means the
@@ -210,7 +212,7 @@ struct PlayerView<Model: PlayerEngine>: View {
             // Subtitles the engine hands over as text rather than drawing into the
             // picture. Above the video, beneath every control, never in the way
             // of a touch; lifted clear of the bottom bar while it shows.
-            SubtitleOverlay(text: panel == .subtitles ? nil : model.overlaySubtitle, lift: showControls && !locked ? 130 : 0)
+            SubtitleOverlay(text: panel == .subtitles ? nil : model.overlaySubtitle, clear: showControls && !locked ? 150 : 0)
 
             // Mounts the hidden MPVolumeView so SystemVolume can drive it. Needs a
             // non-zero footprint for its UISlider to materialise; kept invisible.
@@ -290,6 +292,7 @@ struct PlayerView<Model: PlayerEngine>: View {
         .onChange(of: subtitleBold) { _ in subtitleStyleEdited() }
         .modifier(SubtitleFileStyle(
             font: subtitleFont, encoding: subtitleEncoding, embedded: subtitleEmbedded,
+            outline: subtitleOutline, position: subtitlePosition,
             changed: { subtitleStyleEdited() }
         ))
         .onChange(of: preferredAudioLang) { _ in model.applyPreferredLanguages() }
@@ -1629,6 +1632,8 @@ private struct SubtitleFileStyle: ViewModifier {
     let font: String
     let encoding: String
     let embedded: Bool
+    let outline: Int
+    let position: Int
     let changed: () -> Void
 
     func body(content: Content) -> some View {
@@ -1636,5 +1641,7 @@ private struct SubtitleFileStyle: ViewModifier {
             .onChange(of: font) { _ in changed() }
             .onChange(of: encoding) { _ in changed() }
             .onChange(of: embedded) { _ in changed() }
+            .onChange(of: outline) { _ in changed() }
+            .onChange(of: position) { _ in changed() }
     }
 }
