@@ -24,6 +24,17 @@ final class PanuraCastServer: NSObject {
     private var socket = HttpServer()
     /// Set while the other end is a web browser rather than a Panura TV.
     private var web: WebReceiver?
+    /// Told to every film being written out, so that it ends with the server.
+    private var run = Run()
+    private final class Run: @unchecked Sendable {
+        private let lock = NSLock()
+        private var ended = false
+        func end() { lock.lock(); ended = true; lock.unlock() }
+        func check() throws {
+            lock.lock(); defer { lock.unlock() }
+            if ended { throw CancellationError() }
+        }
+    }
     /// Bonjour advertisement. `NWListener` rather than `NetService` — the latter
     /// is the legacy API and publishes unreliably on current iOS.
     ///
@@ -116,11 +127,14 @@ final class PanuraCastServer: NSObject {
             if attempt > 0 { Thread.sleep(forTimeInterval: 0.05) }
             http = HttpServer()
             socket = HttpServer()
+            run = Run()
             routeHTTP()
             routeSocket()
             do {
-                try http.start(Self.httpPort, forceIPv4: true)
-                try socket.start(Self.socketPort, forceIPv4: true)
+                // Not the default, which is the priority iOS gives work nobody
+                // is waiting for: a busy phone leaves it for many seconds.
+                try http.start(Self.httpPort, forceIPv4: true, priority: .userInitiated)
+                try socket.start(Self.socketPort, forceIPv4: true, priority: .userInitiated)
                 return true
             } catch {
                 http.stop()
@@ -133,13 +147,40 @@ final class PanuraCastServer: NSObject {
     /// Opens the ports again after iOS took them away, keeping the session: a
     /// browser still showing the page reconnects to it by itself.
     func rebuild() -> Bool {
-        http.stop()
-        socket.stop()
+        close()
         lock.lock()
         clients.removeAll()
         lock.unlock()
         isRunning = bind()
         return isRunning
+    }
+
+    /// Stops both listeners, once whoever is connected has been let go.
+    ///
+    /// `HttpServer.stop()` closes sockets its own threads are still holding. The
+    /// number is then given to the next connection made, and what those threads
+    /// write last lands in it: a screen connecting straight after a stop got a
+    /// broken answer. So they are hung up on first, and finish by themselves.
+    private func close() {
+        run.end()
+        lock.lock()
+        // The numbers and not the sessions: one kept past its end writes a last
+        // time when it is let go. Not public, though nothing else will do.
+        let open = clients.compactMap { session in
+            Mirror(reflecting: session.socket).children
+                .first { $0.label == "socketFileDescriptor" }?.value as? Int32
+        }
+        for number in open { _ = Darwin.shutdown(number, SHUT_RDWR) }
+        lock.unlock()
+        for _ in 0..<30 where !open.isEmpty {
+            lock.lock()
+            let left = clients.count
+            lock.unlock()
+            if left == 0 { break }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        http.stop()
+        socket.stop()
     }
 
     /// Whether the server still answers. It does not after a suspension, and
@@ -155,8 +196,7 @@ final class PanuraCastServer: NSObject {
     func stop() {
         advertiser?.cancel()
         advertiser = nil
-        http.stop()
-        socket.stop()
+        close()
         lock.lock()
         clients.removeAll()
         lastStream = nil
@@ -601,6 +641,7 @@ final class PanuraCastServer: NSObject {
         let status = upstream.status
         onProxyRequest?(url.lastPathComponent, status, upstream.contentLength ?? 0)
         let phrase = status == 206 ? "Partial Content" : "OK"
+        let run = self.run
         if headOnly {
             upstream.cancel()
             return .raw(status, phrase, out, nil)
@@ -610,7 +651,10 @@ final class PanuraCastServer: NSObject {
             // ends the transfer instead of downloading on.
             defer { upstream.cancel() }
             try writer.write(head)
-            while let chunk = upstream.next() { try writer.write(chunk) }
+            while let chunk = upstream.next() {
+                try run.check()
+                try writer.write(chunk)
+            }
         }
     }
 
@@ -676,6 +720,7 @@ final class PanuraCastServer: NSObject {
         }
         onProxyRequest?("file \(url.lastPathComponent)", status, Int(length))
 
+        let run = self.run
         return .raw(status, status == 206 ? "Partial Content" : "OK", headers) { writer in
             defer { try? handle.close() }
             try handle.seek(toOffset: UInt64(start))
@@ -684,6 +729,7 @@ final class PanuraCastServer: NSObject {
             while remaining > 0 {
                 let want = Int(min(remaining, 256 * 1024))
                 guard let chunk = try handle.read(upToCount: want), !chunk.isEmpty else { break }
+                try run.check()
                 try writer.write(chunk)
                 remaining -= Int64(chunk.count)
             }

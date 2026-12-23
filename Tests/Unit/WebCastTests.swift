@@ -78,6 +78,23 @@ final class WebCastTests: XCTestCase {
         XCTAssertTrue(manager.isTVConnected)
     }
 
+    /// Stopping used to leave something behind that broke the next connection.
+    func testAScreenCanConnectRightAfterAStop() async throws {
+        for _ in 0..<8 {
+            let started = Date()
+            _ = try await join(try await enter().lastPathComponent)
+            await until { self.manager.isTVConnected }
+            XCTAssertTrue(manager.isTVConnected)
+            manager.stop()
+            XCTAssertTrue(manager.openWeb())
+            for _ in 0..<5 {
+                let (body, _) = try await get("/ping")
+                XCTAssertEqual(text(body), "pong")
+            }
+            XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+        }
+    }
+
     // MARK: casting
 
     func testPlaylistGoesThroughThePhoneWithItsHeaders() async throws {
