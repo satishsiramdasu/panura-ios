@@ -91,7 +91,9 @@ final class WebCastTests: XCTestCase {
                 let (body, _) = try await get("/ping")
                 XCTAssertEqual(text(body), "pong")
             }
-            XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+            // Under the 20 seconds a lost request takes to give up, and over what a
+            // CI machine still starting the app needs.
+            XCTAssertLessThan(Date().timeIntervalSince(started), 15)
         }
     }
 
