@@ -198,11 +198,15 @@ struct PlayerView<Model: PlayerEngine>: View {
                 // Zoom is applied to the surface rather than to libVLC: the
                 // decoder keeps rendering the same frames at the same cost, and
                 // a scale on the layer is free and instant. Clipped, so a
-                // zoomed picture cannot paint over the controls.
-                .scaleEffect(videoZoom * model.pictureScale)
-                .offset(videoPan)
+                // zoomed picture cannot paint over the controls. An engine that
+                // draws subtitles on the same surface scales only its picture.
+                .scaleEffect(model.scalesOwnPicture ? 1 : videoZoom * model.pictureScale)
+                .offset(model.scalesOwnPicture ? .zero : videoPan)
                 .clipped()
                 .ignoresSafeArea()
+                .onAppear { model.placePicture(zoom: videoZoom, pan: videoPan) }
+                .onChange(of: videoZoom) { _ in model.placePicture(zoom: videoZoom, pan: videoPan) }
+                .onChange(of: videoPan) { _ in model.placePicture(zoom: videoZoom, pan: videoPan) }
             // Subtitles the engine hands over as text rather than drawing into the
             // picture. Above the video, beneath every control, never in the way
             // of a touch; lifted clear of the bottom bar while it shows.

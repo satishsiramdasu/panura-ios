@@ -224,6 +224,9 @@ protocol PlayerEngine: ObservableObject {
     /// An extra scale the view puts on the picture. Only for an engine whose
     /// surface has no 100% mode of its own.
     var pictureScale: CGFloat { get }
+    /// The engine scales its own picture in `placePicture`, because its surface
+    /// holds the subtitles too and those must not grow with it.
+    var scalesOwnPicture: Bool { get }
 
     // Lifecycle
     func makeVideoView() -> UIView
@@ -246,6 +249,9 @@ protocol PlayerEngine: ObservableObject {
     func applyPreferredLanguages()
     func selectQuality(_ q: PlayerQuality)
     func setAspect(_ mode: PlayerAspectMode)
+    /// The pinch zoom, and how far the picture was dragged. Subtitles belong to
+    /// the screen, not the picture, so each engine keeps its own out of it.
+    func placePicture(zoom: CGFloat, pan: CGSize)
     func adjustSubtitleDelay(_ deltaMs: Int)
     func adjustAudioDelay(_ deltaMs: Int)
     func setAudioBoost(_ percent: Int)
@@ -278,6 +284,7 @@ extension PlayerEngine {
     var isAtLiveEdge: Bool { true }
     var equalizer: PlayerEqualizer { PlayerEqualizer() }
     var pictureScale: CGFloat { 1 }
+    var scalesOwnPicture: Bool { false }
 
     func goLive() {}
     func setEqualizer(_ value: PlayerEqualizer) {}

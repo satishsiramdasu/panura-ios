@@ -44,7 +44,9 @@ final class PlayerLayerView: UIView {
 /// Subtitles arrive two ways. Those inside an HLS stream AVPlayer renders itself,
 /// styled from Settings through text style rules. Files sniffed from the page —
 /// SRT, WebVTT, ASS, TTML — are fetched and timed here and drawn by
-/// `SubtitleOverlay`, where outline, font and the delay control all apply.
+/// `SubtitleOverlay`, where outline, font and the delay control all apply. The
+/// stream's own go there too while the picture is zoomed: AVPlayer draws them
+/// into the picture, and they would leave the screen with it.
 @MainActor
 final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     /// Through the session, so a player screen rebuilt after Picture in
@@ -77,11 +79,13 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     @Published var qualities: [PlayerQuality] = []
     @Published var currentQualityId: String = PlayerQuality.auto.id
     @Published var videoIsPortrait: Bool?
-    @Published private(set) var isPictureInPictureActive = false
+    @Published private(set) var isPictureInPictureActive = false {
+        didSet { streamSubtitlesMayMove() }
+    }
     /// See `pictureScale` in `updatePictureScale`.
     @Published private(set) var pictureScale: CGFloat = 1
 
-    /// The sidecar subtitle to draw now, or nil.
+    /// The subtitle to draw over the picture now, or nil.
     @Published private(set) var overlaySubtitle: String?
 
     // Audio delay and boost arrive with the FFmpeg path.
@@ -131,6 +135,10 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     /// The text encoding the sidecar was read with; a new choice reads it again.
     private var sidecarEncoding = ""
     private var subtitleObserver: Any?
+    /// The stream's own subtitle on screen now, as text.
+    private var streamSubtitle: String?
+    private var streamSubtitleOutput: AVPlayerItemLegibleOutput?
+    private var pinchZoom: CGFloat = 1
     /// Paused on purpose — the button, a remote, the sleep timer. Anything else
     /// that stops playback (an audio interruption, a web page grabbing the
     /// session) is undone once it ends; a pause the user asked for never is.
@@ -269,6 +277,7 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         applySubtitleStyle(to: playerItem)
         applyQualityCap(to: playerItem)
         observeItem(playerItem)
+        readStreamSubtitles(of: playerItem)
         player.replaceCurrentItem(with: playerItem)
 
         let defaultSpeed = UserDefaults.standard.object(forKey: "default_playback_speed") as? Double ?? 1.0
@@ -334,6 +343,9 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
             player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] p, _ in
                 let status = p.timeControlStatus
                 Task { @MainActor in self?.timeControlChanged(status) }
+            },
+            player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.streamSubtitlesMayMove() }
             },
         ]
         timeObserver = player.addPeriodicTimeObserver(
@@ -787,12 +799,54 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
 
     /// Positive delay shows subtitles later, as VLC's does.
     private func updateOverlay() {
-        guard let timeline = sidecarTimeline else {
-            if overlaySubtitle != nil { overlaySubtitle = nil }
-            return
+        let text: String?
+        if let timeline = sidecarTimeline {
+            text = timeline.text(at: elapsedSeconds - Double(subtitleDelayMs) / 1000)
+        } else {
+            text = drawsStreamSubtitles ? streamSubtitle : nil
         }
-        let text = timeline.text(at: elapsedSeconds - Double(subtitleDelayMs) / 1000)
         if text != overlaySubtitle { overlaySubtitle = text }
+    }
+
+    // MARK: the stream's own subtitles, while zoomed
+
+    /// Only on this screen: Picture in Picture and AirPlay show AVPlayer's own
+    /// picture, without anything drawn over it here.
+    private var drawsStreamSubtitles: Bool {
+        abs(pinchZoom * pictureScale - 1) > 0.001
+            && !isPictureInPictureActive && !player.isExternalPlaybackActive
+    }
+
+    func placePicture(zoom: CGFloat, pan: CGSize) {
+        guard zoom != pinchZoom else { return }
+        pinchZoom = zoom
+        streamSubtitlesMayMove()
+    }
+
+    /// Hands the stream's subtitles over to the screen, or back to AVPlayer.
+    private func streamSubtitlesMayMove() {
+        guard let output = streamSubtitleOutput else { return }
+        let draws = drawsStreamSubtitles
+        if output.suppressesPlayerRendering != draws { output.suppressesPlayerRendering = draws }
+        updateOverlay()
+    }
+
+    /// Reads along from the start, so the line on screen is already known when
+    /// a pinch begins.
+    private func readStreamSubtitles(of playerItem: AVPlayerItem) {
+        let output = AVPlayerItemLegibleOutput(mediaSubtypesForNativeRepresentation: [])
+        output.setDelegate(self, queue: .main)
+        output.suppressesPlayerRendering = drawsStreamSubtitles
+        playerItem.add(output)
+        streamSubtitle = nil
+        streamSubtitleOutput = output
+    }
+
+    private func streamSubtitleChanged(_ text: String?, from output: ObjectIdentifier) {
+        // One still arriving from the video before this one.
+        guard let current = streamSubtitleOutput, ObjectIdentifier(current) == output else { return }
+        streamSubtitle = text
+        updateOverlay()
     }
 
     func subtitleStyleChanged() {
@@ -895,7 +949,9 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
             let fitted = min(view.bounds.width / size.width, view.bounds.height / size.height)
             scale = 1 / (fitted * UIScreen.main.scale)
         }
-        if abs(scale - pictureScale) > 0.001 { pictureScale = scale }
+        guard abs(scale - pictureScale) > 0.001 else { return }
+        pictureScale = scale
+        streamSubtitlesMayMove()
     }
 
     /// presentationSize already has the track's rotation applied, so a phone
@@ -1282,6 +1338,27 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         let path = ResumeThumbnails.path(for: item.url)
         guard (try? data.write(to: URL(fileURLWithPath: path))) != nil else { return }
         BrowsingStore.shared.setThumbnail(url: item.url, path: path)
+    }
+}
+
+extension AVPlayerModel: AVPlayerItemLegibleOutputPushDelegate {
+    nonisolated func legibleOutput(
+        _ output: AVPlayerItemLegibleOutput,
+        didOutputAttributedStrings strings: [NSAttributedString],
+        nativeSampleBuffers nativeSamples: [Any],
+        forItemTime itemTime: CMTime
+    ) {
+        let text = strings.map(\.string)
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = ObjectIdentifier(output)
+        Task { @MainActor in self.streamSubtitleChanged(text.isEmpty ? nil : text, from: source) }
+    }
+
+    /// A seek: the line that was up belongs to the old place.
+    nonisolated func outputSequenceWasFlushed(_ output: AVPlayerItemOutput) {
+        let source = ObjectIdentifier(output)
+        Task { @MainActor in self.streamSubtitleChanged(nil, from: source) }
     }
 }
 

@@ -101,12 +101,70 @@ extension VLCVideoDrawable: VLCPictureInPictureMediaControlling {
 /// and the picture's height is worked out at that end — see
 /// `VLCPlayerModel.videoHeightChanged`, and `PlayerSubtitleScale` for why any
 /// of this is needed.
+///
+/// It also does the pinch zoom. libVLC's output view holds two views, the
+/// picture and, over the whole area, the subtitles. Scaling the output scales
+/// both and pushes the subtitles off the screen, so the picture is moved into a
+/// view of its own and only that is scaled. A view between them rather than a
+/// transform on libVLC's: it sets that view's `frame` whenever the picture
+/// changes size, which is undefined on a view with a transform.
 final class VLCVideoContainerView: UIView {
     var onLayout: ((CGSize) -> Void)?
     private var lastReported: CGSize = .zero
 
+    private let picture: UIView = {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        return view
+    }()
+    private var zoom: CGFloat = 1
+    private var pan: CGSize = .zero
+    /// A picture on its way back to the middle glides there, also while the
+    /// pinch that sent it back goes on.
+    private var glidesUntil = Date.distantPast
+
+    func placePicture(zoom: CGFloat, pan: CGSize) {
+        if pan == .zero, self.pan != .zero { glidesUntil = Date().addingTimeInterval(0.2) }
+        self.zoom = zoom
+        self.pan = pan
+        let left = glidesUntil.timeIntervalSinceNow
+        guard left > 0 else { holdPicture(); return }
+        UIView.animate(
+            withDuration: left, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]
+        ) { self.holdPicture() }
+    }
+
+    /// Takes the picture libVLC is drawing to now. Called again as the video
+    /// plays: libVLC makes a new one for every video, and after the background.
+    /// Left alone until the first zoom, so a video never zoomed is as libVLC
+    /// set it up.
+    func holdPicture() {
+        guard zoom != 1 || pan != .zero || picture.superview != nil,
+              let output = subviews.last else { return }
+        let drawn = output.subviews.filter { $0 !== picture && !Self.isSubtitles($0) }
+        if picture.superview !== output { output.insertSubview(picture, at: 0) }
+        if !drawn.isEmpty {
+            UIView.performWithoutAnimation { drawn.forEach(picture.addSubview) }
+        }
+        layoutPicture()
+    }
+
+    /// By name: libVLC's own class, which no header declares. Should it ever be
+    /// renamed, the subtitles zoom with the picture again and nothing breaks.
+    static func isSubtitles(_ view: UIView) -> Bool {
+        NSStringFromClass(type(of: view)).contains("Subpicture")
+    }
+
+    private func layoutPicture() {
+        guard let output = picture.superview else { return }
+        picture.bounds = CGRect(origin: .zero, size: output.bounds.size)
+        picture.center = CGPoint(x: output.bounds.midX, y: output.bounds.midY)
+        picture.transform = CGAffineTransform(translationX: pan.width, y: pan.height).scaledBy(x: zoom, y: zoom)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        layoutPicture()
         let size = bounds.size
         guard size.height > 1,
               abs(size.height - lastReported.height) > 1 || abs(size.width - lastReported.width) > 1

@@ -1244,6 +1244,7 @@ extension VLCPlayerModel: VLCMediaPlayerDelegate {
             loadTracksIfNeeded()
             applyResumeIfPending()
             detectVideoOrientation()
+            (drawableView as? VLCVideoContainerView)?.holdPicture()
             updateNowPlaying()
 
             // Throttle resume persistence to ~5s.
@@ -1277,6 +1278,12 @@ extension VLCPlayerModel: PlayerEngine {
 
     /// libVLC renders every subtitle into the picture itself.
     var overlaySubtitle: String? { nil }
+
+    var scalesOwnPicture: Bool { true }
+
+    func placePicture(zoom: CGFloat, pan: CGSize) {
+        (drawableView as? VLCVideoContainerView)?.placePicture(zoom: zoom, pan: pan)
+    }
 
     /// libVLC reports the encoded size; a quarter-turned track is shown on its side.
     var videoSize: CGSize {
