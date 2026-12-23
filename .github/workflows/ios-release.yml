@@ -337,8 +337,12 @@ jobs:
             [ -n "$S" ] && SERIALS="$SERIALS $S"
           done
           echo "Serials held by this runner:$SERIALS"
-          python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
-          SERIALS="$SERIALS" python3 - <<'PY'
+          # In an environment of its own: the runner's Python belongs to Homebrew
+          # and refuses a plain `pip install` (PEP 668), which failed this step
+          # quietly and left the certificate of each such run on the account.
+          python3 -m venv "$RUNNER_TEMP/revoke"
+          "$RUNNER_TEMP/revoke/bin/python" -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+          SERIALS="$SERIALS" "$RUNNER_TEMP/revoke/bin/python" - <<'PY'
           import json, os, time, urllib.request, jwt
 
           key_id, issuer = os.environ["KEY_ID"], os.environ["ISSUER_ID"]
