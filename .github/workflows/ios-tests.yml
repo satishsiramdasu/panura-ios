@@ -51,7 +51,7 @@ jobs:
           set -o pipefail
           mkdir -p build
           # The clip the player page is asked to play. Drawn, not downloaded.
-          swift Tools/make-demo-clip.swift Resources/screenshot-demo.mp4 14
+          swift Tools/make-demo-clip.swift Resources/screenshot-demo.mp4 40
           xcodebuild \
             -project PanuraPlayer.xcodeproj \
             -scheme PanuraPlayer \

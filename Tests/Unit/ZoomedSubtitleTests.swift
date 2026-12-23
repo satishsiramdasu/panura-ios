@@ -3,14 +3,14 @@ import XCTest
 @testable import PanuraPlayer
 
 /// Zoomed, subtitles stay on the screen instead of leaving it with the picture;
-/// and the look and the position chosen for them are the ones drawn.
+/// and the look and the position chosen for them reach the player.
 @MainActor
 final class ZoomedSubtitleTests: XCTestCase {
     private let line = "Still on the screen"
     private var surface: UIView?
     private var files: [URL] = []
 
-    private let settings = ["subtitle_color", "subtitle_background", "subtitle_outline", "subtitle_bold", SubtitlePosition.key]
+    private let settings = ["subtitle_color", "subtitle_background", "subtitle_outline", "subtitle_bold", "subtitle_font", SubtitlePosition.key]
 
     override func setUp() async throws {
         settings.forEach(UserDefaults.standard.removeObject)
@@ -22,24 +22,19 @@ final class ZoomedSubtitleTests: XCTestCase {
         files.forEach { try? FileManager.default.removeItem(at: $0) }
     }
 
+    /// About the views, not the words: in the simulator libVLC makes the view its
+    /// subtitles go in, but never draws any text there, in a plain player either.
     func testVLCZoomsThePictureOnly() async throws {
         let model = VLCPlayerModel()
         defer { model.stop() }
         let container = try XCTUnwrap(show(model.makeVideoView()) as? VLCVideoContainerView)
         model.start(item: MediaItem(title: "Clip", url: try clip(), isLocal: true), into: container)
-        await until(40) { model.elapsedSeconds > 0.3 }
-
-        let file = temporary("srt")
-        try "1\n00:00:00,000 --> 00:00:14,000\n\(line)\n".write(to: file, atomically: true, encoding: .utf8)
-        model.addSubtitle(file: file)
         func subtitles() -> UIView? { container.subviews.last?.subviews.first(where: VLCVideoContainerView.isSubtitles) }
-        await until(20) { subtitles()?.layer.sublayers?.isEmpty == false }
-        let text = try XCTUnwrap(subtitles(), "libVLC's views: \(tree(container))")
-        XCTAssertEqual(text.layer.sublayers?.isEmpty, false, "no subtitle was drawn")
+        func drawnPicture() -> UIView? { container.subviews.last?.subviews.first { !VLCVideoContainerView.isSubtitles($0) } }
+        await until(40) { subtitles() != nil && abs((drawnPicture()?.bounds.width ?? 0) - 400) < 1 }
 
-        let picture = try XCTUnwrap(
-            text.superview?.subviews.first { $0 !== text }, "libVLC's views: \(tree(container))"
-        )
+        let text = try XCTUnwrap(subtitles(), "libVLC's views: \(tree(container))")
+        let picture = try XCTUnwrap(drawnPicture(), "libVLC's views: \(tree(container))")
         let before = picture.convert(picture.bounds, to: container)
         model.placePicture(zoom: 3, pan: CGSize(width: 40, height: -30))
         let after = picture.convert(picture.bounds, to: container)
@@ -57,36 +52,57 @@ final class ZoomedSubtitleTests: XCTestCase {
         model.placePicture(zoom: 1, pan: .zero)
         await until(2) { abs(picture.convert(picture.bounds, to: container).width - 300) < 3 }
         XCTAssertEqual(picture.convert(picture.bounds, to: container).width, 300, accuracy: 3)
+
+        // Closed while zoomed: libVLC ends the app over a view that is not its own.
+        model.placePicture(zoom: 2, pan: .zero)
+        model.stop()
+        await until(10) { container.subviews.isEmpty }
+        XCTAssertTrue(container.subviews.isEmpty, "still there: \(tree(container))")
+        XCTAssertNil(picture.superview)
     }
 
-    func testVLCDrawsTheChosenLookAndPosition() async throws {
+    func testVLCTakesTheChosenLookAndPositionWhilePlaying() async throws {
         let defaults = UserDefaults.standard
+        XCTAssertEqual(VLCPlayerModel.rendererOptions(), [], "the default look needs no player of its own")
         defaults.set(0x00FFFF, forKey: "subtitle_color")
+        XCTAssertEqual(VLCPlayerModel.rendererOptions(), ["--freetype-color=65535"])
+
         let model = VLCPlayerModel()
         defer { model.stop() }
         let container = try XCTUnwrap(show(model.makeVideoView()) as? VLCVideoContainerView)
         model.start(item: MediaItem(title: "Clip", url: try clip(), isLocal: true), into: container)
         await until(40) { model.elapsedSeconds > 0.3 }
         let file = temporary("srt")
-        try "1\n00:00:00,000 --> 00:00:14,000\n\(line)\n".write(to: file, atomically: true, encoding: .utf8)
+        try "1\n00:00:00,000 --> 00:00:30,000\n\(line)\n".write(to: file, atomically: true, encoding: .utf8)
         model.addSubtitle(file: file)
-        func subtitles() -> UIView? { container.subviews.last?.subviews.first(where: VLCVideoContainerView.isSubtitles) }
-        func share(_ color: Int) -> Double { subtitles().map { self.share(of: color, in: $0) } ?? 0 }
-        await until(20) { share(0x00FFFF) > 0.01 }
-        XCTAssertGreaterThan(share(0x00FFFF), 0.01, "not cyan")
+        func selected() -> Bool { model.player.textTracks.contains(where: \.isSelected) }
+        await until(20) { selected() && model.elapsedSeconds > 3 }
+        XCTAssertTrue(selected(), "the subtitle file was not taken")
 
-        // Changed while playing: another player, the same place and track.
+        // Changed while playing: another player, the same place, track and zoom.
+        model.placePicture(zoom: 2, pan: .zero)
         let first = model.player
+        let place = model.elapsedSeconds
         defaults.set(0xFFFF00, forKey: "subtitle_color")
         defaults.set(true, forKey: "subtitle_background")
+        XCTAssertEqual(VLCPlayerModel.rendererOptions(), ["--freetype-color=16776960", "--freetype-background-opacity=255"])
         model.subtitleStyleChanged()
         XCTAssertFalse(model.player === first)
-        await until(30) { share(0xFFFF00) > 0.01 && share(0x000000) > 0.2 }
-        XCTAssertGreaterThan(share(0xFFFF00), 0.01, "not yellow")
-        XCTAssertGreaterThan(share(0x000000), 0.2, "no box behind it")
+        await until(20) { selected() && Double(model.player.time.intValue) / 1000 > place }
+        XCTAssertTrue(selected(), "the subtitles were lost with the first player")
+        XCTAssertGreaterThan(Double(model.player.time.intValue) / 1000, place, "it started over")
         XCTAssertNil(model.failure)
 
-        let text = try XCTUnwrap(subtitles())
+        func subtitles() -> UIView? { container.subviews.last?.subviews.first(where: VLCVideoContainerView.isSubtitles) }
+        func width() -> CGFloat {
+            var view = container.subviews.last?.subviews.first { !VLCVideoContainerView.isSubtitles($0) }
+            while let inner = view?.subviews.first { view = inner }
+            return view.map { $0.convert($0.bounds, to: container).width } ?? 0
+        }
+        await until(10) { container.subviews.count == 1 && abs(width() - 800) < 3 }
+        XCTAssertEqual(container.subviews.count, 1, "the first player's views: \(tree(container))")
+        XCTAssertEqual(width(), 800, accuracy: 3, "the zoom was lost: \(tree(container))")
+        let text = try XCTUnwrap(subtitles(), "libVLC's views: \(tree(container))")
         let before = text.convert(text.bounds, to: container).minY
         defaults.set(SubtitlePosition.standard + 20, forKey: SubtitlePosition.key)
         model.subtitleStyleChanged()
@@ -119,32 +135,6 @@ final class ZoomedSubtitleTests: XCTestCase {
     }
 
     // MARK: helpers
-
-    /// How much of the drawn subtitle is this colour, 0...1.
-    private func share(of color: Int, in subtitles: UIView) -> Double {
-        var hits = 0, all = 0
-        for layer in subtitles.layer.sublayers ?? [] {
-            guard let contents = layer.contents,
-                  CFGetTypeID(contents as CFTypeRef) == CGImage.typeID else { continue }
-            let image = contents as! CGImage
-            var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
-            pixels.withUnsafeMutableBytes { bytes in
-                CGContext(
-                    data: bytes.baseAddress, width: image.width, height: image.height,
-                    bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                )?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            }
-            all += image.width * image.height
-            for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 3] > 240 {
-                let near = abs(Int(pixels[i]) - (color >> 16 & 0xFF)) < 40
-                    && abs(Int(pixels[i + 1]) - (color >> 8 & 0xFF)) < 40
-                    && abs(Int(pixels[i + 2]) - (color & 0xFF)) < 40
-                if near { hits += 1 }
-            }
-        }
-        return all == 0 ? 0 : Double(hits) / Double(all)
-    }
 
     private func show(_ view: UIView) -> UIView {
         view.frame = CGRect(x: 0, y: 0, width: 400, height: 225)

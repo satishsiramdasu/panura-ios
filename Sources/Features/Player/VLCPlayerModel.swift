@@ -159,7 +159,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
     /// that renderer belongs to the player, not to the media, and an option on
     /// the media never reaches it: it takes these when the player is made.
     /// Only what differs from libVLC's own defaults.
-    private static func rendererOptions() -> [String] {
+    static func rendererOptions() -> [String] {
         let defaults = UserDefaults.standard
         var options: [String] = []
         let color = defaults.object(forKey: "subtitle_color") as? Int ?? 0xFFFFFF

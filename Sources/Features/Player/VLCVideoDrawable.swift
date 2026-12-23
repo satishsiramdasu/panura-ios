@@ -109,17 +109,15 @@ extension VLCVideoDrawable: VLCPictureInPictureMediaControlling {
 /// transform on libVLC's: it sets that view's `frame` whenever the picture
 /// changes size, which is undefined on a view with a transform.
 ///
+/// That view has to go when the picture does, see `ZoomedPicture`.
+///
 /// And it raises the subtitles, by moving their view: libVLC's own margin can
 /// only be set before a player is made. Text a file puts at the top moves too.
 final class VLCVideoContainerView: UIView {
     var onLayout: ((CGSize) -> Void)?
     private var lastReported: CGSize = .zero
 
-    private let picture: UIView = {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        return view
-    }()
+    private var picture = ZoomedPicture()
     /// How far the subtitles are raised, as a part of the height.
     var subtitleRaise: CGFloat = 0 {
         didSet { if subtitleRaise != oldValue { holdPicture() } }
@@ -150,7 +148,12 @@ final class VLCVideoContainerView: UIView {
         raiseSubtitles()
         guard zoom != 1 || pan != .zero || picture.superview != nil else { return }
         let drawn = output.subviews.filter { $0 !== picture && !Self.isSubtitles($0) }
-        if picture.superview !== output { output.insertSubview(picture, at: 0) }
+        if picture.superview !== output {
+            guard !drawn.isEmpty else { return }
+            // One still holding the last video's picture stays with that.
+            if !picture.subviews.isEmpty { picture = ZoomedPicture() }
+            output.insertSubview(picture, at: 0)
+        }
         if !drawn.isEmpty {
             UIView.performWithoutAnimation { drawn.forEach(picture.addSubview) }
         }
@@ -187,5 +190,23 @@ final class VLCVideoContainerView: UIView {
         else { return }
         lastReported = size
         onLayout?(size)
+    }
+}
+
+/// Holds the picture while it is zoomed, and leaves with it. libVLC takes its
+/// own views out when a video closes and then insists that none is left: with
+/// this one still there, closing a zoomed video ends the app.
+private final class ZoomedPicture: UIView {
+    init() {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not made from a file") }
+
+    override func willRemoveSubview(_ subview: UIView) {
+        super.willRemoveSubview(subview)
+        if subviews.allSatisfy({ $0 === subview }) { removeFromSuperview() }
     }
 }
