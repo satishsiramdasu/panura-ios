@@ -156,7 +156,7 @@ struct HomeView: View {
             titleVisibility: .visible
         ) {
             Button("Remove", role: .destructive) {
-                if let entry = pendingRemove { store.removeWatching(url: entry.url) }
+                if let entry = pendingRemove { store.removeCard(entry) }
                 pendingRemove = nil
             }
             Button("Cancel", role: .cancel) { pendingRemove = nil }
@@ -590,7 +590,7 @@ struct HomeView: View {
                     } label: { Label("Visit website", systemImage: "safari") }
                 }
                 Button(role: .destructive) {
-                    store.removeWatching(url: entry.url)
+                    store.removeCard(entry)
                 } label: { Label("Delete", systemImage: "trash") }
             }
         } label: {
@@ -768,7 +768,7 @@ private struct ContinueWatchingCard: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            if let left = entry.timeLeftLabel {
+            if let left = entry.isUpNext ? "Next episode" : entry.timeLeftLabel {
                 Text(left)
                     .font(.system(size: 10))
                     .foregroundStyle(.white)

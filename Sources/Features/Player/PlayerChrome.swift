@@ -157,6 +157,9 @@ struct PlayerPlaylist {
     let startIndex: Int
     let load: (Int) async -> MediaItem?
     let row: (Int) -> Row
+    /// The show these are the episodes of, when they are: its episodes are
+    /// offered one after another. See `EpisodeEndView`.
+    var show: ShowQueue?
     /// Shared by every copy of this playlist, so the order and the place in it
     /// survive the player screen being rebuilt — after Picture in Picture, or
     /// when VLC takes over.

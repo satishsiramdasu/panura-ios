@@ -11,6 +11,10 @@ import VLCKit
 @MainActor
 final class VLCPlayerModel: NSObject, ObservableObject {
     @Published var isPlaying = false
+    @Published private(set) var hasEnded = false
+    /// The last place playback reported, and how long the video was then. Once
+    /// it stops libVLC no longer says either.
+    private var reached = (ms: 0, total: 0)
     @Published var position: Float = 0          // 0...1
     @Published var displayTitle = ""        // current item title (updates on next/prev)
     @Published var elapsed = "0:00"
@@ -92,6 +96,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
 
     private var tracksLoaded = false
     private var item: MediaItem?
+    var currentItem: MediaItem? { item }
     private var playURLOverride: URL?     // a specific HLS variant; nil = master / Auto
     /// Set for one rebuild, to send a stream through the relay that the rules
     /// would otherwise have played directly.
@@ -297,6 +302,8 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         }
         renewPlayerIfRestyled()
         lengthMs = 0
+        reached = (0, 0)
+        hasEnded = false
         applyHeaders(item.headers, to: media)     // belt-and-braces for the direct path
         // Opened at a time rather than seeked to after it starts: see `watchSeek`.
         if let at = openAtSeconds {
@@ -452,6 +459,26 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         loadQualities()
     }
 
+    func replay() {
+        guard let item else { return }
+        BrowsingStore.shared.beginWatching(item)
+        if tracksLoaded { restoreTracks = (currentAudioId, currentSubtitleId) }
+        openAtSeconds = nil
+        pendingResumeSeconds = nil
+        buildAndPlay()
+    }
+
+    /// Playback stopped. At its end when it had got there; otherwise somebody
+    /// stopped it, or another video took its place.
+    private func stopped() {
+        guard !hasEnded, wantsPlayback, reached.total > 0,
+              Double(reached.total - reached.ms) <= FinishRule.endSlack * 1000
+        else { return }
+        saveResume(at: Double(reached.total) / 1000, of: Double(reached.total) / 1000)
+        hasEnded = true
+        PlaybackSession.shared.videoEnded { [weak self] in self?.play(item: $0) }
+    }
+
     // MARK: transport
 
     func togglePlay() {
@@ -531,6 +558,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         sleepTask?.cancel()
         sleepTask = nil
         saveResume()
+        wantsPlayback = false
         player.stop()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         NotificationCenter.default.removeObserver(self)
@@ -1017,11 +1045,16 @@ final class VLCPlayerModel: NSObject, ObservableObject {
     }
 
     private func saveResume() {
+        // Its end is written down, and libVLC no longer says where it was.
+        guard !hasEnded else { return }
+        saveResume(at: elapsedSeconds, of: totalSeconds)
+    }
+
+    private func saveResume(at e: Double, of total: Double) {
         // A dead source has already had its row deleted; saving on the way out
         // would re-add exactly the entry that was just dropped.
         guard !resumeEntryRemoved else { return }
         guard resumeEnabled, let item, !item.isPrivate else { return }
-        let e = elapsedSeconds, total = totalSeconds
         if total > 0, e > 15, e < total - 15 {
             UserDefaults.standard.set(e, forKey: Self.resumeKey(item.url))
         } else {
@@ -1204,6 +1237,8 @@ extension VLCPlayerModel: VLCMediaPlayerDelegate {
             invalidatePictureInPicture()
             switch newState {
             case .opening:
+                hasEnded = false
+                reached = (0, 0)
                 buffering = true
                 scheduleBufferWatchdog()
             case .playing:
@@ -1214,6 +1249,8 @@ extension VLCPlayerModel: VLCMediaPlayerDelegate {
                 reapplyAudioBoost()
                 applyAspect()
                 detectVideoOrientation()
+            case .stopping, .stopped:
+                stopped()
             case .error:
                 // One more attempt before calling it dead, through the relay.
                 // It is a genuinely different request, not the same one twice:
@@ -1271,6 +1308,8 @@ extension VLCPlayerModel: VLCMediaPlayerDelegate {
         Task { @MainActor in
             let elapsedMs = Int(player.time.intValue)
             let totalMs = durationMs
+            // A live channel has no end to reach: its length is where it stands.
+            if player.isPlaying, totalMs > elapsedMs { reached = (elapsedMs, totalMs) }
             position = totalMs > 0 ? Float(min(1, Double(elapsedMs) / Double(totalMs))) : Float(player.position)
             elapsed = Self.fmt(Int32(clamping: elapsedMs))
             remaining = "-" + Self.fmt(Int32(clamping: max(0, totalMs - elapsedMs)))

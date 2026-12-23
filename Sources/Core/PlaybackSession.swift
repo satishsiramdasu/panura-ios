@@ -88,7 +88,33 @@ final class PlaybackSession: ObservableObject {
         // A new video replaces whatever was in the background; two engines
         // running at once is two soundtracks.
         if minimized != nil { stop() }
-        presented = Playing(item: item, playlist: playlist)
+        presented = Playing(item: item, playlist: playlist ?? episodes(around: item))
+    }
+
+    /// Anything played may be an episode. Whoever listed its show has left the
+    /// order behind, and that is its next and previous.
+    private func episodes(around item: MediaItem) -> PlayerPlaylist? {
+        ShowQueues.shared.queue(for: item.url.absoluteString)
+            .flatMap { PlayerPlaylist(show: $0, playing: item) }
+    }
+
+    /// A video has ended. With the player on screen, that offers the next
+    /// episode; with nobody looking (Picture in Picture, audio behind another
+    /// app or a locked phone) it goes straight on, as Android does.
+    func videoEnded(play: @escaping (MediaItem) -> Void) {
+        guard Autoplay.isOn,
+              minimized != nil || UIApplication.shared.applicationState == .background,
+              let playlist = (minimized ?? presented)?.playlist, playlist.show != nil,
+              let next = playlist.queue.next
+        else { return }
+        let ended = playlist.queue.index
+        Task {
+            // Moved on by hand meanwhile, or closed.
+            guard let item = await playlist.load(next), playlist.queue.index == ended, isPlayingSomething
+            else { return }
+            playlist.queue.index = next
+            play(item)
+        }
     }
 
     /// What a sheet asked for, waiting for that sheet to get out of the way.
@@ -110,7 +136,7 @@ final class PlaybackSession: ObservableObject {
     /// has actually finished. One presentation at a time, no guessing at an
     /// animation length, and the row feels like the row on Home.
     func playWhenDismissed(_ item: MediaItem, playlist: PlayerPlaylist? = nil) {
-        pending = Playing(item: item, playlist: playlist)
+        pending = Playing(item: item, playlist: playlist ?? episodes(around: item))
     }
 
     /// Starts whatever `playWhenDismissed` was promised. Call from the

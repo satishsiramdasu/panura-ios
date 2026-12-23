@@ -429,9 +429,13 @@ struct StreamView: View {
     /// address is in the recents, so the list is one tap from coming back.
     private func playChannel(_ channel: M3UChannel, at index: Int) {
         playIndex = index
+        // An episode goes on to the next of its show; anything else, to the
+        // next in the list.
+        let show = Shows.queue(channel: channel, in: model.playlist?.channels ?? [], source: "link")
+        ShowQueues.shared.offer(show)
         PlaybackSession.shared.play(
             MediaItem(title: channel.name, url: channel.url, headers: headers),
-            playlist: channelPlaylist()
+            playlist: show == nil ? channelPlaylist() : nil
         )
     }
 

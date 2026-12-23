@@ -392,6 +392,7 @@ private struct SubtitlePanel<Model: PlayerEngine>: View {
 /// Not the engine: changing it here would tear down the video being watched.
 private struct PlayerSettingsPanel: View {
     @AppStorage("resume_playback") private var resume = true
+    @AppStorage(Autoplay.key) private var autoplay = true
     @AppStorage("default_playback_speed") private var defaultSpeed = 1.0
     @AppStorage("background_play") private var background = false
     @AppStorage("gesture_volume") private var volume = true
@@ -407,6 +408,7 @@ private struct PlayerSettingsPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             PanelHeading("Playback")
             PanelToggle(title: "Resume", note: "Start each video where you left it", isOn: $resume)
+            PanelToggle(title: "Autoplay", note: "Go on to the next episode of a show", isOn: $autoplay)
             PanelText(title: "Default playback speed").padding(.vertical, 8)
             PanelChips(
                 values: [0.75, 1.0, 1.25, 1.5],

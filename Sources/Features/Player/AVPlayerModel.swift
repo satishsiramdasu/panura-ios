@@ -80,6 +80,7 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     static func makeEngine() -> AVPlayerModel { PlaybackSession.shared.appleEngine() }
 
     @Published var isPlaying = false
+    @Published private(set) var hasEnded = false
     @Published var position: Float = 0
     @Published var displayTitle = ""
     @Published var elapsed = "0:00"
@@ -129,6 +130,7 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     private var pictureInPicture: AVPictureInPictureController?
 
     private var item: MediaItem?
+    var currentItem: MediaItem? { item }
     /// Set for one rebuild, to send a stream through the relay that would
     /// otherwise have played directly.
     private var forceRelay = false
@@ -227,10 +229,20 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         load(newItem)
     }
 
+    func replay() {
+        guard let item else { return }
+        hasEnded = false
+        userPaused = false
+        BrowsingStore.shared.beginWatching(item)
+        player.seek(to: .zero)
+        player.play()
+    }
+
     /// Everything that belongs to one item, reset and opened. Shared by the
     /// first item and every next/previous.
     private func load(_ newItem: MediaItem) {
         item = newItem
+        hasEnded = false
         displayTitle = newItem.title
         videoIsPortrait = nil
         qualities = []; currentQualityId = PlayerQuality.auto.id
@@ -413,6 +425,7 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         switch status {
         case .playing:
             isPlaying = true
+            hasEnded = false
             buffering = false
         case .waitingToPlayAtSpecifiedRate:
             // The user wants playback and is waiting on the network: the pause
@@ -431,9 +444,9 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
     /// Domain and code of an item error, then its underlying error when present.
     private static func describe(_ error: Error?) -> String? {
         guard let error = error as NSError? else { return nil }
-        var text = "(error.domain) (error.code)"
+        var text = "\(error.domain) \(error.code)"
         if let under = error.userInfo[NSUnderlyingErrorKey] as? NSError {
-            text += " · (under.domain) (under.code)"
+            text += " · \(under.domain) \(under.code)"
         }
         return text
     }
@@ -537,6 +550,8 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         isPlaying = false
         saveResume()
         updateNowPlaying(force: true)
+        hasEnded = true
+        PlaybackSession.shared.videoEnded { [weak self] in self?.play(item: $0) }
     }
 
     // MARK: transport

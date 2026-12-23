@@ -834,6 +834,9 @@ struct IPTVView: View {
     }
 
     private func play(_ channel: M3UChannel) {
+        ShowQueues.shared.offer(
+            Shows.queue(channel: channel, in: store.listed, source: store.open?.id.uuidString ?? "")
+        )
         PlaybackSession.shared.play(
             MediaItem(title: channel.name, url: channel.url, thumbnailURL: channel.logo)
         )
@@ -1269,14 +1272,20 @@ private struct IPTVSeriesSheet: View {
     /// What gets played, and what a hand-made watched mark records — the same
     /// thing either way, so history and the player agree on the title.
     private func item(_ row: Row) -> MediaItem {
-        MediaItem(
-            title: "\(show.name) — \(row.episode.title)",
+        let episode = queue.episodes.first { $0.url == row.episode.url.absoluteString }
+        return MediaItem(
+            title: episode?.title ?? row.episode.title,
             url: row.episode.url,
-            thumbnailURL: row.episode.still
+            thumbnailURL: row.episode.still ?? show.cover
         )
     }
 
+    private var queue: ShowQueue {
+        Shows.queue(show, seasons: seasons, source: store.open?.id.uuidString ?? "")
+    }
+
     private func play(_ row: Row) {
+        ShowQueues.shared.offer(queue)
         PlaybackSession.shared.playWhenDismissed(item(row))
         dismiss()
     }

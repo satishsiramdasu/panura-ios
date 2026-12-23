@@ -183,6 +183,11 @@ protocol PlayerEngine: ObservableObject {
 
     // Playback state
     var isPlaying: Bool { get }
+    /// The video ran to its end and has not been started again.
+    var hasEnded: Bool { get }
+    /// What is playing: the video the player was opened with, or the one it has
+    /// since gone on to.
+    var currentItem: MediaItem? { get }
     var position: Float { get }
     var displayTitle: String { get }
     var elapsed: String { get }
@@ -248,6 +253,8 @@ protocol PlayerEngine: ObservableObject {
     func makeVideoView() -> UIView
     func start(item: MediaItem, into view: UIView)
     func play(item: MediaItem)
+    /// The same video from the top, after its end.
+    func replay()
     func stop()
 
     // Transport

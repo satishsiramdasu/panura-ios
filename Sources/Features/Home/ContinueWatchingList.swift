@@ -31,9 +31,8 @@ struct ContinueWatchingList: View {
             Section {
                 ForEach(entries) { entry in row(entry) }
                     .onDelete { offsets in
-                        for index in offsets {
-                            store.removeWatching(url: entries[index].url)
-                        }
+                        let removed = offsets.map { entries[$0] }
+                        for entry in removed { store.removeCard(entry) }
                     }
             } footer: {
                 Text("Swipe a row to remove just that one.")
@@ -99,6 +98,10 @@ struct ContinueWatchingList: View {
                         }
                         .font(.caption2)
                         .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                    } else if entry.isUpNext {
+                        Text("Next episode")
+                            .font(.caption2)
+                            .foregroundStyle(PanuraTheme.accent)
                     } else {
                         // No duration: a live channel, or something closed
                         // before the engine had parsed one. A progress bar

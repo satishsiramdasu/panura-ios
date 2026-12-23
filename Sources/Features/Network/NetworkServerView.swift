@@ -136,6 +136,7 @@ struct NetworkServerView: View {
         if entry.isDirectory {
             browser.enter(entry)
         } else {
+            ShowQueues.shared.offer(Shows.queue(file: entry, in: browser))
             PlaybackSession.shared.play(NetworkBrowser.item(for: entry))
         }
     }

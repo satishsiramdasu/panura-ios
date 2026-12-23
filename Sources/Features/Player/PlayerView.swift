@@ -124,6 +124,11 @@ struct PlayerView<Model: PlayerEngine>: View {
     /// when the panel closes: VLC opens the media again for most of them, and the
     /// sample line shows each change meanwhile.
     @State private var subtitleStylePending = false
+    /// An episode has ended and this is the one after it.
+    @State private var upNext: UpNext?
+    /// The episode list was opened from there: back to it, without the countdown,
+    /// when that closes with nothing picked.
+    @State private var lookedAtEpisodes = false
     /// The screenshot card is up.
     @State private var capturing = false
     /// One line over the video, said once.
@@ -251,6 +256,21 @@ struct PlayerView<Model: PlayerEngine>: View {
             // Above the controls so gesture feedback overlaps the middle buttons.
             hudLayer.allowsHitTesting(false)
 
+            if let upNext, panel == nil {
+                EpisodeEndView(
+                    upNext: upNext,
+                    counting: !lookedAtEpisodes,
+                    onPlayNext: { goToNext() },
+                    onReplay: { model.replay() },
+                    onAllEpisodes: {
+                        lookedAtEpisodes = true
+                        panel = .playlist
+                    },
+                    onClose: { close() }
+                )
+                .transition(.opacity)
+            }
+
             panelLayer
         }
         .statusBarHidden()
@@ -258,16 +278,18 @@ struct PlayerView<Model: PlayerEngine>: View {
         // Chapters and sprite sheets, if the stream has them. Keyed on the URL
         // so a next-in-playlist reloads them and a redraw does not.
         .onReceive(extras.$chapters) { chapters in
-            BrowsingStore.shared.setChapters(chapters, url: item.url)
+            BrowsingStore.shared.setChapters(chapters, url: playing.url)
         }
-        .task(id: item.url) {
-            await extras.load(item)
+        .task(id: playing.url) {
+            await extras.load(playing)
             await extras.prefetchPreviews()
         }
         .onAppear {
             OrientationManager.allowAll()
             scheduleHide()
             startTicker()
+            // Back from the background, where the episode ended meanwhile.
+            if model.hasEnded { episodeEnded() }
             PlayerAnalytics.opened(engine: engineName, item: item, switchReason: switchReason)
             #if DEBUG
             if let shown = ScreenshotMode.playerPanel { panel = shown; showControls = false }
@@ -315,11 +337,35 @@ struct PlayerView<Model: PlayerEngine>: View {
                 // Nothing played, so there is nothing to continue. Only in
                 // this branch: the other one is handing the item to the second
                 // engine, which may well play it.
-                BrowsingStore.shared.discardUnplayed(url: item.url)
+                BrowsingStore.shared.discardUnplayed(url: playing.url)
             }
         }
         .onChange(of: model.isPlaying) { playing in
             if playing { reportFallbackOutcome(played: true) }
+        }
+        .onChange(of: model.hasEnded) { ended in
+            if ended { episodeEnded() } else { withAnimation { upNext = nil } }
+        }
+    }
+
+    /// The video on screen. `item` is the one the player was opened with; a
+    /// playlist has moved on from it.
+    private var playing: MediaItem { model.currentItem ?? item }
+
+    /// The end of an episode that has another after it: offer that one.
+    private func episodeEnded() {
+        guard abRepeat == .off, let playlist, let show = playlist.show,
+              let next = playlist.queue.next, show.episodes.indices.contains(next)
+        else { return }
+        withAnimation { showControls = false }
+        hideAt = nil
+        quickMenu = nil
+        panel = nil
+        capturing = false
+        if locked { unlock(); showControls = false }
+        lookedAtEpisodes = false
+        withAnimation {
+            upNext = UpNext(show: show.name, episode: show.episodes[next], automatic: Autoplay.isOn)
         }
     }
 

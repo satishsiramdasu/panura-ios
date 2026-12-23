@@ -156,6 +156,16 @@ struct ResumeEntry: Codable, Identifiable, Hashable {
     /// leaves Continue Watching but keeps its position for a while.
     var finishedAt: Date?
 
+    /// The show it is an episode of (`ShowQueue.key`).
+    var show: String?
+    /// Put here because the episode before it was finished; not watched yet.
+    var upNext: Bool?
+
+    var isUpNext: Bool { upNext == true }
+
+    /// Which Continue Watching card this is on, when it shares one.
+    var card: String? { Episodes.card(show: show, title: title) }
+
     /// Where to send someone whose link has died.
     ///
     /// The Referer is the page the stream was found on - the browser sends it
@@ -479,14 +489,18 @@ final class BrowsingStore: ObservableObject {
     /// A dead card is still worth keeping - the page it came from usually still
     /// works - but it is not what someone scanning this row is looking for, and
     /// leaving them interleaved by date puts dead cards in front of live ones.
+    ///
+    /// A show has one card, whatever number of its episodes is part-way through.
     var continueWatching: [ResumeEntry] {
-        resumes.filter { $0.finishedAt == nil }.sorted {
+        Episodes.onePerShow(
+            resumes, card: { $0.card }, playedAt: { $0.updated }, finished: { $0.finishedAt != nil }
+        ).sorted {
             if $0.isExpired != $1.isExpired { return !$0.isExpired }
             return $0.updated > $1.updated
         }
     }
 
-    var expiredWatching: [ResumeEntry] { resumes.filter(\.isExpired) }
+    var expiredWatching: [ResumeEntry] { continueWatching.filter(\.isExpired) }
 
     /// The last page this person was on, for Home's "carry on" card.
     ///
@@ -722,9 +736,13 @@ final class BrowsingStore: ObservableObject {
     func beginWatching(_ item: MediaItem) {
         guard !item.isPrivate else { return }
         let key = item.url.absoluteString
+        let show = ShowQueues.shared.queue(for: key)?.key
         if let i = resumes.firstIndex(where: { $0.url == key }) {
-            resumes[i].updated = Date()
             resumes[i].title = item.title
+            resumes[i].show = show ?? resumes[i].show
+            // An episode seen to its end and opened again leaves the show's card
+            // on the next one until some of it has been watched.
+            if resumes[i].finishedAt == nil || resumes[i].show == nil { resumes[i].updated = Date() }
             // Playing it proves the link answers, whatever a sweep concluded
             // earlier.
             resumes[i].expired = nil
@@ -744,12 +762,42 @@ final class BrowsingStore: ObservableObject {
                     headers: item.headers,
                     contentType: item.contentType,
                     poster: item.thumbnailURL?.absoluteString,
-                    posterAlt: item.thumbnailAlternateURL?.absoluteString
+                    posterAlt: item.thumbnailAlternateURL?.absoluteString,
+                    show: show
                 )
             )
         }
         trimResumes()
         persistResumes()
+    }
+
+    /// `entry` is finished: its show's card moves on to the episode after it.
+    /// One already part-way through keeps its place.
+    ///
+    /// Not for an address that carries a sign-in (a file server's): nobody has
+    /// opened the next one, and a password is not written down for a guess.
+    private func offerNext(after entry: ResumeEntry) {
+        guard let show = ShowQueues.shared.queue(for: entry.url), let next = show.after(entry.url),
+              URL(string: next.url)?.user == nil
+        else { return }
+        var card = resumes.first { $0.url == next.url }
+            ?? ResumeEntry(
+                url: next.url, title: next.title, isLocal: entry.isLocal,
+                headers: entry.headers, poster: next.art
+            )
+        // Being watched again: from the top.
+        if card.finishedAt != nil {
+            card.finishedAt = nil
+            card.position = 0
+            card.duration = 0
+        }
+        card.show = show.key
+        card.upNext = card.position > 0 ? nil : true
+        // Always after the episode it follows.
+        card.updated = max(Date(), entry.updated.addingTimeInterval(0.001))
+        resumes.removeAll { $0.url == next.url }
+        resumes.append(card)
+        trimResumes()
     }
 
     private var finishTracker = FinishTracker()
@@ -779,7 +827,23 @@ final class BrowsingStore: ObservableObject {
 
         let finished = finishTracker.sample(key: key, position: position, duration: duration)
 
-        // Ran to the very end — drop it, and remember that it got there.
+        if position > 15, let show = resumes[i].show { ShowQueues.shared.keep(show) }
+
+        // Ran to the very end — drop it, and remember that it got there. An
+        // episode stays, marked finished, so its show's card knows what was
+        // watched last.
+        if position >= duration - FinishRule.endSlack, resumes[i].show != nil {
+            if resumes[i].finishedAt == nil { markWatched(resumes[i]) }
+            resumes[i].finishedAt = Date()
+            resumes[i].upNext = nil
+            resumes[i].position = duration
+            resumes[i].duration = duration
+            resumes[i].updated = Date()
+            ResumePosition.forget(key)
+            offerNext(after: resumes[i])
+            persistResumes()
+            return
+        }
         if position >= duration - FinishRule.endSlack {
             let completed = resumes[i]
             ResumeThumbnails.remove(completed.thumbnailPath)
@@ -795,6 +859,7 @@ final class BrowsingStore: ObservableObject {
         // from the beginning if tapped.
         guard position > 15 else { return }
 
+        resumes[i].upNext = nil
         resumes[i].position = position
         resumes[i].duration = duration
         resumes[i].updated = Date()
@@ -809,6 +874,7 @@ final class BrowsingStore: ObservableObject {
         case nil:
             break
         }
+        if resumes[i].finishedAt != nil { offerNext(after: resumes[i]) }
         persistResumes()
     }
 
@@ -872,12 +938,7 @@ final class BrowsingStore: ObservableObject {
 
     /// Clears out the dead and leaves everything still playable.
     func removeExpiredWatching() {
-        for entry in resumes where entry.isExpired {
-            ResumeThumbnails.remove(entry.thumbnailPath)
-            ResumePosition.forget(entry.url)
-        }
-        resumes.removeAll { $0.isExpired }
-        persistResumes()
+        for entry in expiredWatching { removeCard(entry) }
     }
 
     /// One entry's liveness — the pre-flight check a tap makes, so a dead card
@@ -995,12 +1056,20 @@ final class BrowsingStore: ObservableObject {
     func discardUnplayed(url: URL) {
         let key = url.absoluteString
         guard let index = resumes.firstIndex(where: { $0.url == key }),
-              resumes[index].position <= 0
+              resumes[index].position <= 0, !resumes[index].isUpNext
         else { return }
         ResumeThumbnails.remove(resumes[index].thumbnailPath)
         resumes.remove(at: index)
         ResumePosition.forget(key)
         persistResumes()
+    }
+
+    /// Takes a card off the row: all of a show's episodes, or an older one's
+    /// would come back in its place.
+    func removeCard(_ entry: ResumeEntry) {
+        let card = entry.card
+        let urls = card == nil ? [entry.url] : resumes.filter { $0.card == card }.map(\.url)
+        for url in urls { removeWatching(url: url) }
     }
 
     func removeWatching(url: String) {

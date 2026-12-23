@@ -23,6 +23,7 @@ struct XtreamEpisode: Identifiable, Hashable {
     let url: URL
     let still: URL?
     let plot: String?
+    var seconds: Int?
 }
 
 /// Films and series from an Xtream panel.
@@ -141,7 +142,8 @@ extension XtreamClient {
                         title: string(row["title"]) ?? "Episode \(number)",
                         url: url,
                         still: (info?["movie_image"]).flatMap(string).flatMap(URL.init(string:)),
-                        plot: (info?["plot"]).flatMap(string)
+                        plot: (info?["plot"]).flatMap(string),
+                        seconds: (info?["duration_secs"]).flatMap(integer).flatMap { $0 > 0 ? $0 : nil }
                     )
                 )
             }
