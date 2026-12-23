@@ -880,6 +880,8 @@ final class AVPlayerModel: NSObject, ObservableObject, PlayerEngine {
         updatePictureScale()
     }
 
+    var videoSize: CGSize { player.currentItem?.presentationSize ?? .zero }
+
     /// 100%: one video pixel to one screen pixel.
     ///
     /// AVPlayerLayer has no gravity for it, so the picture is fitted and the

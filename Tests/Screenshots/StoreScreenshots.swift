@@ -65,7 +65,7 @@ final class StoreScreenshots: XCTestCase {
         shoot("x1-portrait", screen: "player-portrait", settle: Settle.controls, tree: false)
         shoot("x2-portrait-vlc", screen: "player-portrait", settle: Settle.controls, tree: false, extra: vlc)
         shoot("x3-landscape-vlc", screen: "player-landscape", settle: Settle.controls, tree: false, extra: vlc)
-        shoot("x4-portrait-speed", screen: "player-portrait-speed", settle: Settle.controls, tree: false)
+        shoot("x4-portrait-subtitles", screen: "player-portrait-subtitles", settle: Settle.controls, tree: false)
         shoot("x5-landscape-subtitles", screen: "player-landscape-subtitles", settle: Settle.controls, tree: false)
         shoot("x6-portrait-equalizer", screen: "player-portrait-equalizer", settle: Settle.controls, tree: false, extra: vlc)
         shoot("x7-portrait-playlist", screen: "player-portrait-playlist", settle: Settle.controls, tree: false)

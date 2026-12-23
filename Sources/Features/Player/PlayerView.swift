@@ -112,6 +112,14 @@ struct PlayerView<Model: PlayerEngine>: View {
     @State private var pinching = false
     /// Which panel is open over the video, if any.
     @State private var panel: PlayerPanelKind?
+    /// The video was playing when the panel opened, so it carries on after.
+    @State private var pausedByPanel = false
+    /// It was live, at the newest point: it goes back there, not to where it stopped.
+    @State private var pausedAtLiveEdge = false
+    /// A subtitle setting changed under the open panel. Told to the engine once,
+    /// when the panel closes: VLC opens the media again for most of them, and the
+    /// sample line shows each change meanwhile.
+    @State private var subtitleStylePending = false
     /// The screenshot card is up.
     @State private var capturing = false
     /// One line over the video, said once.
@@ -196,7 +204,7 @@ struct PlayerView<Model: PlayerEngine>: View {
             // Subtitles the engine hands over as text rather than drawing into the
             // picture. Above the video, beneath every control, never in the way
             // of a touch; lifted clear of the bottom bar while it shows.
-            SubtitleOverlay(text: model.overlaySubtitle, lift: showControls && !locked ? 130 : 0)
+            SubtitleOverlay(text: panel == .subtitles ? nil : model.overlaySubtitle, lift: showControls && !locked ? 130 : 0)
 
             // Mounts the hidden MPVolumeView so SystemVolume can drive it. Needs a
             // non-zero footprint for its UISlider to materialise; kept invisible.
@@ -270,13 +278,13 @@ struct PlayerView<Model: PlayerEngine>: View {
         // view's: it has to happen on *did* start, and only the engine's
         // delegate knows when that is. Watching `isPictureInPictureActive` from
         // here fired on *will* start instead, and killed PiP on the way in.
-        .onChange(of: subtitleSize) { _ in model.subtitleStyleChanged() }
-        .onChange(of: subtitleColor) { _ in model.subtitleStyleChanged() }
-        .onChange(of: subtitleBackground) { _ in model.subtitleStyleChanged() }
-        .onChange(of: subtitleBold) { _ in model.subtitleStyleChanged() }
+        .onChange(of: subtitleSize) { _ in subtitleStyleEdited() }
+        .onChange(of: subtitleColor) { _ in subtitleStyleEdited() }
+        .onChange(of: subtitleBackground) { _ in subtitleStyleEdited() }
+        .onChange(of: subtitleBold) { _ in subtitleStyleEdited() }
         .modifier(SubtitleFileStyle(
             font: subtitleFont, encoding: subtitleEncoding, embedded: subtitleEmbedded,
-            changed: { model.subtitleStyleChanged() }
+            changed: { subtitleStyleEdited() }
         ))
         .onChange(of: preferredAudioLang) { _ in model.applyPreferredLanguages() }
         .onChange(of: preferredSubtitleLang) { _ in model.applyPreferredLanguages() }
@@ -319,13 +327,13 @@ struct PlayerView<Model: PlayerEngine>: View {
             .transition(.opacity)
         }
         if let panel {
-            PlayerPanelHost(title: panel.title, scrolls: panel.scrolls, onClose: { self.panel = nil }) {
+            PlayerPanelHost(kind: panel, onClose: { panelClosed() }) {
                 PlayerPanelContent(
                     model: model,
                     kind: panel,
                     playlist: playlist,
                     onAspect: { setAspect($0) },
-                    onPlay: { advance(to: $0) }
+                    onPlay: { playFromPanel($0) }
                 )
             }
             // A fresh one per subject, so it always slides in from its edge.
@@ -382,7 +390,8 @@ struct PlayerView<Model: PlayerEngine>: View {
             onLongPressEnded: { endBoost() },
             onPinchChanged: { scale in changeZoom(scale) },
             onPinchEnded: { endZoom() },
-            onTwoFingerPan: { movePicture(by: $0) }
+            onTwoFingerPan: { movePicture(by: $0) },
+            canMovePicture: videoZoom != 1
         )
     }
 
@@ -396,13 +405,19 @@ struct PlayerView<Model: PlayerEngine>: View {
     /// it snaps, since landing on exactly fit by hand is otherwise luck.
     private func changeZoom(_ scale: CGFloat) {
         guard !locked, gestureZoom else { return }
-        if !pinching { pinching = true; zoomBase = videoZoom; hudClear?.cancel() }
+        if !pinching {
+            pinching = true
+            zoomBase = videoZoom
+            hudClear?.cancel()
+            // Every pinch is about the middle of the picture. One that had been
+            // moved aside comes back first, or zooming further runs off into a
+            // corner; dragging with two fingers moves it again afterwards.
+            withAnimation(.easeOut(duration: 0.2)) { videoPan = .zero }
+        }
         var next = min(max(zoomBase * scale, 0.25), 4)
         if abs(next - 1) < 0.04 { next = 1 }
         videoZoom = next
         zoomHUD = next
-        if next == 1 { videoPan = .zero }   // back to fit: nothing left to look around
-        else { videoPan = clampPan(videoPan, zoom: next) }
     }
 
     private func setAspect(_ mode: PlayerAspectMode) {
@@ -443,17 +458,40 @@ struct PlayerView<Model: PlayerEngine>: View {
         )
     }
 
-    /// Zoomed in, the picture keeps covering the screen: you can never drag
-    /// past its edge into black. Shrunk, it stays wholly on screen. Either way
-    /// the slack is half the size difference, per axis.
+    /// Zoomed in, it can be dragged as far as its own edge and no further, and
+    /// not at all along a side that still fits: measured on the picture, not the
+    /// screen, or a letterboxed video slides off into its black bars. Shrunk, it
+    /// stays wholly on screen. Either way the slack is half the size difference,
+    /// per axis.
     private func clampPan(_ pan: CGSize, zoom: CGFloat) -> CGSize {
-        let screen = UIScreen.main.bounds.size
-        let slackX = abs(screen.width * (zoom - 1) / 2)
-        let slackY = abs(screen.height * (zoom - 1) / 2)
+        let bounds = UIScreen.main.bounds.size
+        let screen = contentRotated ? CGSize(width: bounds.height, height: bounds.width) : bounds
+        let picture = pictureSize(on: screen)
+        let extraX = (picture.width * zoom - screen.width) / 2
+        let extraY = (picture.height * zoom - screen.height) / 2
+        let slackX = zoom > 1 ? max(0, extraX) : abs(extraX)
+        let slackY = zoom > 1 ? max(0, extraY) : abs(extraY)
         return CGSize(
             width: min(max(pan.width, -slackX), slackX),
             height: min(max(pan.height, -slackY), slackY)
         )
+    }
+
+    /// How big the picture is drawn before any pinch. The whole screen until the
+    /// video's own size is known.
+    private func pictureSize(on screen: CGSize) -> CGSize {
+        let video = model.videoSize
+        guard video.width > 0, video.height > 0 else { return screen }
+        switch model.aspect {
+        case .fill, .stretch:
+            return screen
+        case .fit:
+            let scale = min(screen.width / video.width, screen.height / video.height)
+            return CGSize(width: video.width * scale, height: video.height * scale)
+        case .original:
+            let pixels = UIScreen.main.scale
+            return CGSize(width: video.width / pixels, height: video.height / pixels)
+        }
     }
 
     private func handleDoubleTap(_ zone: PlayerZone) {
@@ -857,7 +895,7 @@ struct PlayerView<Model: PlayerEngine>: View {
             Spacer(minLength: 0)
             pill {
                 glyphButton("screen_rotation", "Rotate") { rotate(); scheduleHide() }
-                glyphButton("speed", "Playback speed") { open(.speed) }
+                speedQuick
                 aspectButton
                 if model.supportsPictureInPicture {
                     glyphButton("pip", "Picture in Picture") {
@@ -987,17 +1025,45 @@ struct PlayerView<Model: PlayerEngine>: View {
             .accessibilityAction(named: "Choose video zoom") { open(.aspect) }
     }
 
+    /// Playback speed: pick one and it is done, as with a track.
+    private var speedQuick: some View {
+        Menu {
+            Section("Playback speed") {
+                ForEach(speeds, id: \.self) { speed in
+                    Button {
+                        model.setRate(speed); scheduleHide()
+                    } label: {
+                        tick(String(format: "%g×", Double(speed)), model.rate == speed)
+                    }
+                }
+            }
+        } label: {
+            PlayerGlyph("speed")
+        }
+        .menuOrder(.fixed)
+        .holdsControls(holdForMenu)
+        .accessibilityLabel("Playback speed")
+    }
+
+    /// The same speeds as Android, as far as this video goes. One set elsewhere,
+    /// such as the default in Settings, is listed too, so something is ticked.
+    private var speeds: [Float] {
+        let offered: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4]
+        return Set(offered.filter { $0 <= model.maxRate } + [model.rate]).sorted()
+    }
+
+    /// Only the list: there is nothing about quality to set up.
     private var qualityQuick: some View {
         Menu {
-            Section {
-                Button { open(.quality) } label: { menuLabel("Quality settings", "settings") }
-            }
             Section("Quality") {
                 ForEach(model.qualities) { quality in
                     Button {
                         model.selectQuality(quality); scheduleHide()
                     } label: {
-                        tick(quality.label, model.currentQualityId == quality.id)
+                        tick(
+                            quality.detailLabel(durationSeconds: model.totalSeconds),
+                            model.currentQualityId == quality.id
+                        )
                     }
                 }
             }
@@ -1151,11 +1217,46 @@ struct PlayerView<Model: PlayerEngine>: View {
 
     // MARK: actions
 
-    /// Opens a panel. The controls go: it stands where they were.
+    /// Opens a panel. The controls go: it stands where they were. The video
+    /// waits, so nothing is missed while choosing.
     private func open(_ kind: PlayerPanelKind) {
         withAnimation { showControls = false }
         hideAt = nil
         panel = kind
+        if model.isPlaying {
+            pausedAtLiveEdge = model.isLive && model.isAtLiveEdge
+            pausedByPanel = true
+            model.togglePlay()
+        }
+    }
+
+    private func panelClosed() {
+        panel = nil
+        if subtitleStylePending {
+            subtitleStylePending = false
+            model.subtitleStyleChanged()
+        }
+        if pausedByPanel {
+            pausedByPanel = false
+            resumeAfterPanel()
+        }
+    }
+
+    private func resumeAfterPanel() {
+        guard !model.isPlaying else { return }
+        if pausedAtLiveEdge { model.goLive() } else { model.togglePlay() }
+    }
+
+    /// A choice from the playlist starts by itself, so closing the panel must
+    /// not also set the old video going while the new one is being found.
+    private func playFromPanel(_ item: Int) {
+        let wasPlaying = pausedByPanel
+        pausedByPanel = false
+        advance(to: item) { if wasPlaying { resumeAfterPanel() } }
+    }
+
+    private func subtitleStyleEdited() {
+        if panel == .subtitles { subtitleStylePending = true } else { model.subtitleStyleChanged() }
     }
 
     private func startCapture() {
@@ -1261,7 +1362,7 @@ struct PlayerView<Model: PlayerEngine>: View {
         if let next = playlist?.queue.next { advance(to: next) }
     }
 
-    private func advance(to newIndex: Int) {
+    private func advance(to newIndex: Int, ifMissing: @escaping () -> Void = {}) {
         guard let pl = playlist, newIndex >= 0, newIndex < pl.count else { return }
         if showControls { scheduleHide() }
         Task {
@@ -1271,6 +1372,8 @@ struct PlayerView<Model: PlayerEngine>: View {
                 abRepeat = .off
                 abJump = nil
                 model.play(item: next)
+            } else {
+                ifMissing()
             }
         }
     }

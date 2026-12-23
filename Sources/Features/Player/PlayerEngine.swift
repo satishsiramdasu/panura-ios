@@ -28,7 +28,7 @@ struct PlayerQuality: Identifiable, Hashable {
 
     static let auto = PlayerQuality(id: "auto", label: "Auto", url: nil)
 
-    /// The panel's row: "1080p · 5.2 Mbps (~1.2 GB)", as Android writes it.
+    /// The menu's row: "1080p · 5.2 Mbps (~1.2 GB)", as Android writes it.
     func detailLabel(durationSeconds: Double) -> String {
         let rate = averageBandwidth > 0 ? averageBandwidth : bandwidth
         var text = label
@@ -185,6 +185,8 @@ protocol PlayerEngine: ObservableObject {
     var elapsedSeconds: Double { get }
     var skipInterval: Int { get }
     var videoIsPortrait: Bool? { get }
+    /// The picture's own size, the right way up. Zero until it is known.
+    var videoSize: CGSize { get }
 
     // Tracks, sync, picture
     var audioTracks: [PlayerTrack] { get }

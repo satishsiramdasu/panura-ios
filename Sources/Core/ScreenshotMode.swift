@@ -41,7 +41,7 @@ enum ScreenshotMode {
     static var wantsPlayer: Bool { isActive && screen.hasPrefix("player") }
 
     /// Player shots that are for checking the controls rather than for the
-    /// store: "player-portrait", "player-landscape-speed". The last word may
+    /// store: "player-portrait", "player-landscape-subtitles". The last word may
     /// name a panel, which is then open from the start.
     private static var playerOptions: [String] {
         guard wantsPlayer else { return [] }

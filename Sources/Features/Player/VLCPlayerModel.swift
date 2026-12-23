@@ -248,7 +248,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         // After play(): libVLC resets the rate when it opens new media, so a
         // rate set before this call is thrown away.
         let defaultSpeed = UserDefaults.standard.object(forKey: "default_playback_speed") as? Double ?? 1.0
-        if defaultSpeed != 1.0 { setRate(Float(defaultSpeed)) }
+        setRate(Float(defaultSpeed))
 
         // Sidecar subtitles sniffed from the page — the stream itself usually
         // carries none, so without these there are no captions at all.
@@ -383,7 +383,9 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         let atSeconds = Double(player.time.intValue) / 1000
         pendingResumeSeconds = atSeconds > 2 ? atSeconds : nil
         resumeApplied = false
+        let speed = rate
         buildAndPlay()
+        setRate(speed)
     }
 
     /// Switch to a different item in the same player — playlist next/previous.
@@ -398,6 +400,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         audioTracks = []; subtitleTracks = []
         currentAudioId = -1; currentSubtitleId = -1
         tracksLoaded = false
+        restoreTracks = nil
         preferredLanguagesApplied = false
         playlistDurationMs = 0
         pendingResumeSeconds = nil; resumeApplied = false
@@ -418,7 +421,11 @@ final class VLCPlayerModel: NSObject, ObservableObject {
 
     func togglePlay() {
         if player.isPlaying { player.pause(); wantsPlayback = false }
-        else { player.play(); wantsPlayback = true }
+        else {
+            wantsPlayback = true
+            // A subtitle look chosen while paused: opened again now, not then.
+            if Self.subtitleStyleKey() != openedSubtitleStyle { reopenForSubtitleStyle() } else { player.play() }
+        }
     }
 
     /// Skip amount (seconds) — user-configurable, default 10.
@@ -508,6 +515,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         }
     }
     func selectSubtitle(_ id: Int) {
+        restoreTracks = nil
         let tracks = player.textTracks
         if tracks.indices.contains(id) {
             tracks[id].isSelectedExclusively = true
@@ -1080,9 +1088,18 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         guard !audio.isEmpty || !text.isEmpty else { return }
         tracksLoaded = true
         if let picks = restoreTracks {
-            restoreTracks = nil
-            if picks.audio >= 0 { selectAudio(picks.audio) }
-            selectSubtitle(picks.subtitle)
+            // Tracks turn up one by one, a subtitle file last. A pick that is
+            // not there yet waits for the next announcement.
+            let audioReady = picks.audio < 0 || audio.indices.contains(picks.audio)
+            let subtitleReady = picks.subtitle < 0 || text.indices.contains(picks.subtitle)
+            preferredLanguagesApplied = true
+            if picks.audio >= 0, audioReady { selectAudio(picks.audio) }
+            if subtitleReady { selectSubtitle(picks.subtitle) }
+            if audioReady, subtitleReady {
+                restoreTracks = nil
+            } else {
+                restoreTracks = (audio: audioReady ? -1 : picks.audio, subtitle: picks.subtitle)
+            }
         }
         if !preferredLanguagesApplied {
             preferredLanguagesApplied = true
@@ -1261,6 +1278,14 @@ extension VLCPlayerModel: PlayerEngine {
     /// libVLC renders every subtitle into the picture itself.
     var overlaySubtitle: String? { nil }
 
+    /// libVLC reports the encoded size; a quarter-turned track is shown on its side.
+    var videoSize: CGSize {
+        let encoded = player.videoSize
+        return videoIsQuarterRotated() == true
+            ? CGSize(width: encoded.height, height: encoded.width)
+            : encoded
+    }
+
     func makeVideoView() -> UIView {
         let view = VLCVideoContainerView()
         view.backgroundColor = .black
@@ -1320,7 +1345,14 @@ extension VLCPlayerModel: PlayerEngine {
         applySubtitleScale()
         let key = Self.subtitleStyleKey()
         guard key != openedSubtitleStyle else { return }
-        openedSubtitleStyle = key
+        // Opening the media starts it. Paused, that waits for the play button.
+        guard wantsPlayback else { return }
+        reopenForSubtitleStyle()
+    }
+
+    /// The same video in a new look: the chosen tracks stay.
+    private func reopenForSubtitleStyle() {
+        if tracksLoaded { restoreTracks = (currentAudioId, currentSubtitleId) }
         reopenPreservingPosition()
     }
 }

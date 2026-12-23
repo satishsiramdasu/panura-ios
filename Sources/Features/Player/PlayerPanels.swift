@@ -18,23 +18,10 @@ struct PlayerPanelContent<Model: PlayerEngine>: View {
         case .equalizer: EqualizerPanel(model: model)
         case .audio: AudioPanel(model: model)
         case .subtitles: SubtitlePanel(model: model)
-        case .quality: qualities
-        case .speed: SpeedPanel(model: model)
         case .aspect: aspects
         case .playlist:
             if let playlist {
                 PlaylistPanel(playlist: playlist, queue: playlist.queue, onPlay: onPlay)
-            }
-        }
-    }
-
-    private var qualities: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(model.qualities) { quality in
-                PanelRadio(
-                    title: quality.detailLabel(durationSeconds: model.totalSeconds),
-                    selected: model.currentQualityId == quality.id
-                ) { model.selectQuality(quality) }
             }
         }
     }
@@ -47,57 +34,6 @@ struct PlayerPanelContent<Model: PlayerEngine>: View {
                 }
             }
         }
-    }
-}
-
-// MARK: - Speed
-
-private struct SpeedPanel<Model: PlayerEngine>: View {
-    @ObservedObject var model: Model
-
-    private let slowest: Float = 0.2
-    private let presets: [Float] = [0.2, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 3.5, 4]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            PanelStepper(
-                value: String(format: "%g×", Double(model.rate)),
-                canReset: model.rate != 1,
-                onMinus: { change(by: -0.1) },
-                onPlus: { change(by: 0.1) },
-                onReset: { model.setRate(1) }
-            )
-            Slider(
-                value: Binding(
-                    get: { min(model.rate, model.maxRate) },
-                    set: { set($0) }
-                ),
-                in: slowest...model.maxRate
-            )
-            .accessibilityLabel("Playback speed")
-            PanelChips(
-                values: presets,
-                columns: 5,
-                selected: model.rate,
-                enabled: { $0 <= model.maxRate },
-                label: { String(format: "%g×", Double($0)) },
-                action: { model.setRate($0) }
-            )
-            if model.maxRate < 4 {
-                Text("This video can be played at up to 2×.")
-                    .font(.footnote)
-                    .foregroundStyle(Color.white.opacity(0.6))
-            }
-        }
-    }
-
-    private func change(by step: Float) { set(model.rate + step) }
-
-    /// To the nearest tenth, and only when that is a new one: the slider
-    /// reports every point it passes.
-    private func set(_ value: Float) {
-        let tenth = (min(max(value, slowest), model.maxRate) * 10).rounded() / 10
-        if tenth != model.rate { model.setRate(tenth) }
     }
 }
 
@@ -380,7 +316,7 @@ private struct SubtitlePanel<Model: PlayerEngine>: View {
             PanelText(title: "Subtitle text size").padding(.vertical, 8)
             PanelChips(
                 values: [16, 24, 34, 44],
-                columns: 4,
+                columns: 2,
                 selected: size,
                 label: { [16: "Small", 24: "Medium", 34: "Large", 44: "Largest"][$0] ?? "\($0)" },
                 action: { size = $0 }
@@ -388,7 +324,7 @@ private struct SubtitlePanel<Model: PlayerEngine>: View {
             PanelText(title: "Subtitle colour").padding(.top, 12).padding(.bottom, 8)
             PanelChips(
                 values: [0xFFFFFF, 0xFFFF00, 0x00FFFF, 0xBBBBBB],
-                columns: 4,
+                columns: 2,
                 selected: color,
                 label: {
                     [0xFFFFFF: "White", 0xFFFF00: "Yellow", 0x00FFFF: "Cyan", 0xBBBBBB: "Grey"][$0] ?? ""
@@ -509,6 +445,7 @@ private struct PlaylistPanel: View {
     let playlist: PlayerPlaylist
     @ObservedObject var queue: PlayerQueue
     let onPlay: (Int) -> Void
+    @Environment(\.closePlayerPanel) private var close
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -532,7 +469,8 @@ private struct PlaylistPanel: View {
         let info = playlist.row(item)
         let current = item == queue.index
         return HStack(spacing: 8) {
-            Button { onPlay(item) } label: {
+            // Closes too: the video waits while a panel is open.
+            Button { onPlay(item); close() } label: {
                 HStack(spacing: 12) {
                     PosterThumb(url: info.imageURL, image: info.image, width: 88, height: 50, corner: 6)
                     VStack(alignment: .leading, spacing: 2) {

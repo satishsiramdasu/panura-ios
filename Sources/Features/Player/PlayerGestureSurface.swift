@@ -28,6 +28,9 @@ struct PlayerGestureSurface: UIViewRepresentable {
     /// two — and why it only does anything once the picture is bigger than the
     /// screen.
     var onTwoFingerPan: (CGSize) -> Void = { _ in }
+    /// There is a zoomed or shrunk picture to move. Without one, two fingers
+    /// can only mean a pinch.
+    var canMovePicture = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -53,6 +56,8 @@ struct PlayerGestureSurface: UIViewRepresentable {
         let twoFinger = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.twoFinger(_:)))
         twoFinger.minimumNumberOfTouches = 2
         twoFinger.maximumNumberOfTouches = 2
+        c.pinchRecognizer = pinch
+        c.moveRecognizer = twoFinger
 
         for g in [single, double, pan, long, pinch, twoFinger] as [UIGestureRecognizer] {
             g.delegate = c
@@ -70,6 +75,22 @@ struct PlayerGestureSurface: UIViewRepresentable {
         private enum Axis { case undecided, horizontal, vertical, ignored }
         private var axis: Axis = .undecided
         private var vZone: PlayerZone?   // nil = middle → vertical gesture ignored
+
+        /// Two fingers either zoom or move, whichever they do first, and keep to
+        /// it until they lift. Both at once is how a zoom ended in a corner: the
+        /// fingers never close evenly, and the drift counted as a drag.
+        private enum TwoFingers { case undecided, zooming, moving }
+        private var twoFingers: TwoFingers = .undecided
+        weak var pinchRecognizer: UIGestureRecognizer?
+        weak var moveRecognizer: UIGestureRecognizer?
+        /// How far the fingers close or part before it is a zoom, and how far
+        /// they travel together before it is a move.
+        private let zoomThreshold: CGFloat = 0.06
+        private let moveThreshold: CGFloat = 16
+
+        private func isActive(_ g: UIGestureRecognizer?) -> Bool {
+            g?.state == .began || g?.state == .changed
+        }
 
         init(_ parent: PlayerGestureSurface) { self.parent = parent }
 
@@ -118,10 +139,17 @@ struct PlayerGestureSurface: UIViewRepresentable {
 
         @objc func pinch(_ g: UIPinchGestureRecognizer) {
             switch g.state {
+            case .began:
+                if !isActive(moveRecognizer) { twoFingers = .undecided }
             case .changed:
-                parent.onPinchChanged(g.scale)
+                if twoFingers == .undecided, abs(g.scale - 1) > zoomThreshold {
+                    twoFingers = .zooming
+                    // From here on, so the picture does not jump by the threshold.
+                    g.scale = 1
+                }
+                if twoFingers == .zooming { parent.onPinchChanged(g.scale) }
             case .ended, .cancelled, .failed:
-                parent.onPinchEnded()
+                if twoFingers == .zooming { parent.onPinchEnded() }
                 g.scale = 1
             default: break
             }
@@ -131,7 +159,15 @@ struct PlayerGestureSurface: UIViewRepresentable {
             guard let v = g.view else { return }
             let t = g.translation(in: v)
             switch g.state {
+            case .began:
+                if !isActive(pinchRecognizer) { twoFingers = .undecided }
             case .changed:
+                if twoFingers == .undecided, parent.canMovePicture, hypot(t.x, t.y) > moveThreshold {
+                    twoFingers = .moving
+                    g.setTranslation(.zero, in: v)
+                    return
+                }
+                guard twoFingers == .moving else { return }
                 parent.onTwoFingerPan(CGSize(width: t.x, height: t.y))
                 // Reported as a delta each time, so the view can add it to what
                 // it already has without tracking a start offset of its own.

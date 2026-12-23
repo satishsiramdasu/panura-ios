@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The panels that open over the video, one per subject, as on Android.
 enum PlayerPanelKind: String, Identifiable {
-    case settings, sleep, equalizer, audio, subtitles, quality, speed, aspect, playlist
+    case settings, sleep, equalizer, audio, subtitles, aspect, playlist
 
     var id: String { rawValue }
 
@@ -13,8 +13,6 @@ enum PlayerPanelKind: String, Identifiable {
         case .equalizer: return "Equalizer"
         case .audio: return "Select audio track"
         case .subtitles: return "Select subtitle track"
-        case .quality: return "Quality"
-        case .speed: return "Select playback speed"
         case .aspect: return "Video zoom"
         case .playlist: return "Now playing"
         }
@@ -23,6 +21,22 @@ enum PlayerPanelKind: String, Identifiable {
     /// The playlist is a `List`, which scrolls itself and must for its rows to
     /// be dragged; everything else is put in a scroll view.
     var scrolls: Bool { self != .playlist }
+
+    /// How much of a wide screen it takes. The subtitle panel is narrower, to
+    /// leave room for the sample line beside it.
+    var sideShare: CGFloat { self == .subtitles ? 0.38 : 0.45 }
+}
+
+private struct ClosePlayerPanelKey: EnvironmentKey {
+    static let defaultValue: () -> Void = {}
+}
+
+extension EnvironmentValues {
+    /// Slides the open panel away, for content that is done with it.
+    var closePlayerPanel: () -> Void {
+        get { self[ClosePlayerPanelKey.self] }
+        set { self[ClosePlayerPanelKey.self] = newValue }
+    }
 }
 
 /// Android's `OverlayView`: a dark panel over 45% of the screen, from the
@@ -33,14 +47,14 @@ enum PlayerPanelKind: String, Identifiable {
 /// about, and ignores the quarter turn the iPad's rotate button gives the
 /// player; this is part of the same picture and does none of that.
 struct PlayerPanelHost<Content: View>: View {
-    let title: String
-    let scrolls: Bool
+    let kind: PlayerPanelKind
     let onClose: () -> Void
     @ViewBuilder let content: () -> Content
 
     @State private var shown = false
     @State private var drag: CGFloat = 0
 
+    /// Of a tall screen's height.
     private static var share: CGFloat { 0.45 }
     /// How far it has to be pulled before letting go closes it.
     private static var dismissDistance: CGFloat { 56 }
@@ -53,7 +67,7 @@ struct PlayerPanelHost<Content: View>: View {
             // Measured against the whole screen, then given up again where the
             // ground runs under the home indicator or the camera.
             let extent = side
-                ? (geo.size.width + insets.leading + insets.trailing) * Self.share
+                ? (geo.size.width + insets.leading + insets.trailing) * kind.sideShare
                 : (geo.size.height + insets.top + insets.bottom) * Self.share
             let inner = max(0, extent - (side ? insets.trailing : insets.bottom))
             let away = shown ? max(0, drag) : extent
@@ -69,6 +83,23 @@ struct PlayerPanelHost<Content: View>: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { close() }
 
+                if kind == .subtitles {
+                    // How the choices look, in the part of the screen the panel
+                    // leaves free. Lifted when the panel is at the side, because
+                    // a line the engine drew into the held picture stays there.
+                    SubtitleOverlay(text: "This is how your subtitles will look", lift: side ? 40 : 0)
+                        .frame(
+                            width: side ? geo.size.width - inner : geo.size.width,
+                            height: side ? geo.size.height : geo.size.height - inner
+                        )
+                        .frame(
+                            width: geo.size.width, height: geo.size.height,
+                            alignment: side ? .leading : .top
+                        )
+                        .opacity(shown ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
+
                 panel(side: side)
                     .frame(width: side ? inner : geo.size.width, height: side ? geo.size.height : inner)
                     .background(
@@ -79,6 +110,7 @@ struct PlayerPanelHost<Content: View>: View {
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: side ? .trailing : .bottom)
             .coordinateSpace(name: Self.space)
+            .environment(\.closePlayerPanel, close)
         }
         .onAppear { withAnimation(.easeOut(duration: 0.25)) { shown = true } }
     }
@@ -98,7 +130,7 @@ struct PlayerPanelHost<Content: View>: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 0) {
-                Text(title)
+                Text(kind.title)
                     .font(.title2)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -111,7 +143,7 @@ struct PlayerPanelHost<Content: View>: View {
                     .gesture(pull(side: side))
                     .accessibilityAddTraits(.isHeader)
 
-                if scrolls {
+                if kind.scrolls {
                     ScrollView {
                         content()
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -325,11 +357,14 @@ struct PanelStepper: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let title { PanelText(title: title, note: note) }
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 RepeatButton(icon: "remove", label: "Less", action: onMinus)
+                // Gives way in the subtitle panel, which is narrow.
                 Text(value)
                     .font(.title3.monospacedDigit())
-                    .frame(minWidth: 88)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(minWidth: 52, maxWidth: 88)
                 RepeatButton(icon: "add", label: "More", action: onPlus)
                 Spacer(minLength: 0)
                 Button(action: onReset) {
