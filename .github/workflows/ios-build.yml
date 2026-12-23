@@ -86,7 +86,20 @@ jobs:
       - name: Install XcodeGen
         # NO_AUTO_UPDATE: brew otherwise spends a minute or two updating itself
         # first, which at 10x is the most expensive no-op in the file.
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+        # Homebrew carries no ready-made Intel build and compiles it from source,
+        # which takes longer than the tests. The project's own release runs on
+        # both; the checksum pins it.
+        run: |
+          if [ "$(uname -m)" = x86_64 ]; then
+            cd "$RUNNER_TEMP"
+            curl -fsSL --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+            echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip" | shasum -a 256 -c -
+            unzip -q xcodegen.zip
+            echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+            xcodegen/bin/xcodegen --version
+          else
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
 
       - name: Generate Xcode project
         run: xcodegen generate
