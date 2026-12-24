@@ -109,8 +109,23 @@ final class BrowserModel: ObservableObject {
     func reload() {
         clearFindings()
         switches = []
-        if let url = webView?.url { prepare(for: url) }
-        webView?.reload()
+        if let url = webView?.url, prepare(for: url), let bare = Self.withoutKind(url) {
+            webView?.load(URLRequest(url: bare))
+        } else {
+            webView?.reload()
+        }
+    }
+
+    /// YouTube sends a desktop browser to `?app=desktop`, and that address is the
+    /// desktop page for any browser. Nil when there is nothing to take out of it.
+    static func withoutKind(_ url: URL) -> URL? {
+        guard SiteSettings.key(for: url) == "youtube.com",
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = parts.percentEncodedQueryItems else { return nil }
+        let kept = items.filter { $0.name != "app" }
+        guard kept.count != items.count else { return nil }
+        parts.percentEncodedQueryItems = kept.isEmpty ? nil : kept
+        return parts.url
     }
     func stop() { webView?.stopLoading() }
 
