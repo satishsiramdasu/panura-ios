@@ -53,6 +53,7 @@ enum ScreenshotMode {
         case "saved": return .saved
         case "library": return .library(.history)
         case "settings": return .settings(nil)
+        case "settings-browser": return .settings(.browser)
         case "settings-subtitles": return .settings(.subtitles)
         case "settings-about": return .settings(.about)
         case "help": return .help

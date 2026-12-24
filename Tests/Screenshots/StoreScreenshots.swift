@@ -86,7 +86,8 @@ final class StoreScreenshots: XCTestCase {
     func testCapturePages() throws {
         let pages = [
             "home", "newcomer", "welcome", "address", "cast", "videos", "links", "saved", "library",
-            "settings", "settings-subtitles", "settings-about", "help", "report", "clear",
+            "settings", "settings-browser", "settings-subtitles", "settings-about", "help", "report",
+            "clear",
         ]
         for (index, page) in pages.enumerated() {
             // The first launch of a new simulator is a slow one.
