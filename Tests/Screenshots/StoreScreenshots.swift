@@ -141,13 +141,16 @@ final class StoreScreenshots: XCTestCase {
 
         // Opened from Home, where they have been waiting closed.
         let home = open("home")
-        home.staticTexts["Internal Storage"].firstMatch.tap()
-        Thread.sleep(forTimeInterval: 1.5)
-        keep("s7-home-to-videos")
-        XCTAssertFalse(home.staticTexts["Panura"].firstMatch.isHittable)
-        swipeBack(home)
-        keep("s7-home-to-videos-back")
-        XCTAssertTrue(home.staticTexts["Panura"].firstMatch.isHittable, "from Internal Storage")
+        // By place: the page's own title has the name of its card, and is found first.
+        for (page, x) in [("videos", 0.18), ("links", 0.5)] {
+            home.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.52)).tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            keep("s7-home-to-" + page)
+            XCTAssertFalse(home.staticTexts["Panura"].firstMatch.isHittable, "Home's card did not open " + page)
+            swipeBack(home)
+            keep("s7-home-to-" + page + "-back")
+            XCTAssertTrue(home.staticTexts["Panura"].firstMatch.isHittable, "still in " + page)
+        }
         home.terminate()
 
         for page in ["library", "saved", "videos"] {
