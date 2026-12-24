@@ -571,7 +571,7 @@ For adults who watch video on the web.
 No content is hosted, bundled, indexed or recommended by us. There is no
 catalogue, no directory, no search across other people's sites, and the app never
 suggests a site or a server. The only media we host is on our demo page,
-panura.app/demo: a ten-second excerpt of "Big Buck Bunny", (c) 2008 Blender
+panura.app/demo: the 33-second trailer of "Big Buck Bunny", (c) 2008 Blender
 Foundation, CC BY 3.0, attributed there.
 
 SAVING. While a video plays on a page the user chose, they can tap Save to keep a
@@ -786,7 +786,7 @@ generic (no per-site logic, no DRM bypass, YouTube blocked), the copy never
 leaves the app, and the Terms of Use put the responsibility for rights on the
 user.
 The only media we host anywhere is on our own demo page, https://panura.app/demo:
-a ten-second excerpt of "Big Buck Bunny", © 2008 Blender Foundation, published
+the 33-second trailer of "Big Buck Bunny", © 2008 Blender Foundation, published
 under the Creative Commons Attribution 3.0 licence
 (https://creativecommons.org/licenses/by/3.0/) and attributed on the page itself.
 That licence permits redistribution, including commercially.
@@ -816,8 +816,8 @@ After that, in order: the player with its controls up, the subtitle options,
 "Play on TV" with a device listed, and the Videos tab.
 
 **The page it is shot on is `https://panura.app/demo`** — a video page built for
-this, laid out the way an ordinary one is: player, title, meta row, channel,
-description, up-next list. It carries a ten-second excerpt of *Big Buck Bunny*
+this, laid out the way an ordinary one is: player, title, meta row, quality
+buttons, description. It carries the 33-second trailer of *Big Buck Bunny*
 (© 2008 Blender Foundation, CC BY 3.0, attributed on the page) in two renditions,
 so the found-stream bar has a real quality list to show rather than one row.
 
