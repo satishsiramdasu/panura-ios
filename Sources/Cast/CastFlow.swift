@@ -107,6 +107,14 @@ final class CastFlow: ObservableObject {
     /// screen that started it is often gone by the time the question is put.
     @Published var pendingQueue: CastQueueItem?
 
+    /// The video on the TV is having its picture changed as it plays.
+    struct Live: Equatable {
+        let note: String
+        /// Whether this screen could be sent the file as it is instead.
+        let original: Bool
+    }
+    @Published private(set) var live: Live?
+
     private var work: Task<Void, Never>?
     private var watchers: Set<AnyCancellable> = []
     /// What the current attempt is about, so "Send original" can carry on with
@@ -164,6 +172,7 @@ final class CastFlow: ObservableObject {
         // Something else is already being got ready.
         guard !stage.isBusy else { return }
         nowPlaying = nil
+        live = nil
         PanuraCastManager.shared.clearRemux()
         stage = .failed(reason)
         // Raised, because the reason is on this page and nowhere else.
@@ -223,6 +232,7 @@ final class CastFlow: ObservableObject {
     func stopCasting() {
         queue.removeAll()
         nowPlaying = nil
+        live = nil
         audio = nil
         muxed = nil
         sent = nil
@@ -260,6 +270,7 @@ final class CastFlow: ObservableObject {
         // the stream about to replace it.
         guard case .playing = stage, !reloading else { return }
         nowPlaying = nil
+        live = nil
         // The next thing in the queue is a different stream with different
         // tracks; `play` sets this again if it has any.
         audio = nil
@@ -502,6 +513,7 @@ final class CastFlow: ObservableObject {
 
     private func play(_ item: CastQueueItem, auto: Bool) async {
         Newcomer.hasCast()
+        live = nil
         switch item.payload {
         case let .stream(media):
             stage = .sending(title: item.title, device: deviceName ?? "the TV")
@@ -623,6 +635,7 @@ final class CastFlow: ObservableObject {
         let toPanura = panura.isTVConnected && !toBrowser
         let device = deviceName ?? "the TV"
         var url = file
+        live = nil
 
         // Trusted TVs, and anything the file proves is safe, skip straight past
         // conversion. An H.264 clip never waits.
@@ -670,56 +683,55 @@ final class CastFlow: ObservableObject {
             })
         }
 
-        let trusted = forceOriginal || (deviceName.map(CastPreferences.allowsOriginal(on:)) ?? false)
+        // Only where the original could work: a screen that cannot decode HEVC
+        // is not talked round by somebody having once said it was fine.
+        let trusted = target.decodesHEVC
+            && (forceOriginal || (deviceName.map(CastPreferences.allowsOriginal(on:)) ?? false))
         var videoReason = trusted ? nil : await CastTranscoder.reason(for: file, target: target)
         // The sound copy is an MP4 already, so a wrapper that was only wrong
         // for being QuickTime is fixed along the way.
         if audioFix != nil, videoReason == .containerForChromecast { videoReason = nil }
 
-        // **Streamed as it is converted**, where the picture can be copied: an
-        // H.264 file whose sound or wrapper is what the Chromecast cannot take.
-        // It starts at once and seeks freely, where converting the whole file
-        // first meant minutes of waiting on a long film. See `LocalStream`.
-        if !toPanura,
-           audioFix != nil || videoReason == .containerForChromecast,
-           videoReason == nil || videoReason == .containerForChromecast,
-           await LocalStream.canStream(file) {
-            let explanation = [audioReason, videoReason?.explanation].compactMap { $0 }.joined(separator: " ")
-                + " It starts playing on the TV straight away."
-            let track = audioFix?.id ?? (audioTracks > 0 ? 0 : nil)
-            let outcome = await offer(
-                title: title, explanation: explanation, overridable: false,
-                work: { try await LocalStream.open(file, audioTrack: track) },
-                discard: { $0.close() }
+        // **Streamed as it is converted**, whatever is wrong with the file: its
+        // wrapper, its sound or its picture. It starts at once and seeks freely,
+        // where converting the whole of it first meant minutes of waiting on a
+        // long film. So nothing is asked and nothing is shown before it. See
+        // `LocalStream`.
+        if audioFix != nil || videoReason != nil {
+            let copies = videoReason == nil || videoReason?.isRepackageOnly == true
+            let converting = copies ? !(await LocalStream.canCopy(file)) : true
+            if toPanura { audioTracks = await CastLocalMedia.audioOptions(of: file).count }
+            guard !Task.isCancelled else { return }
+            stage = .sending(title: title, device: device)
+            let made = try? await LocalStream.open(
+                file, audioTrack: audioFix?.id ?? (audioTracks > 0 ? 0 : nil), converting: converting
             )
-            switch outcome {
-            case .cancelled, .original:
+            guard !Task.isCancelled else {
+                made?.close()
                 return
-            case .failed:
-                stage = .failed("Could not prepare this video for the TV.")
-                return
-            case let .done(stream):
-                guard !Task.isCancelled else { stream.close(); return }
-                if toBrowser {
-                    panura.castLocalStream(stream, title: title, subtitles: subtitles)
-                    stage = .playing
-                    return
-                }
-                guard let playlist = PanuraCastManager.shared.startServerForLocalStream(stream) else {
-                    stream.close()
+            }
+            if let made {
+                live = videoReason?.note.map { Live(note: $0, original: target.decodesHEVC) }
+                if toPanura || toBrowser {
+                    panura.castLocalStream(made, title: title, subtitles: subtitles)
+                } else if let playlist = panura.startServerForLocalStream(made) {
+                    CastManager.shared.castLocalStream(
+                        playlist, title: title, duration: made.duration,
+                        advertise: !auto, subtitles: subtitles
+                    )
+                } else {
+                    made.close()
+                    live = nil
                     stage = .failed("No Wi-Fi address — the TV has no way to reach this phone.")
                     return
                 }
-                stage = .sending(title: title, device: device)
-                CastManager.shared.castLocalStream(
-                    playlist, title: title, duration: stream.duration,
-                    advertise: !auto, subtitles: subtitles
-                )
                 stage = .playing
                 return
             }
         }
 
+        // What cannot be streamed is converted whole, which takes minutes and
+        // so is offered rather than started.
         let audioID = audioFix.map { id + "-a\($0.id)" }
         let videoID = audioID.map { $0 + "-v" } ?? id
         let finalID = videoReason != nil ? videoID : audioID

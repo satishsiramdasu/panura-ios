@@ -65,7 +65,13 @@ struct NewestOnPhone: View {
     let onFailed: (String) -> Void
 
     @StateObject private var model = NewestVideos()
+    @ObservedObject private var panura = PanuraCastManager.shared
+    @ObservedObject private var chromecast = CastManager.shared
+    @ObservedObject private var picker = CastPicker.shared
     @State private var opening: String?
+    /// Waiting for a TV to be chosen.
+    @State private var toCast: CastQueueItem?
+    @State private var sharing: SharedFile?
     @Environment(\.scenePhase) private var phase
 
     private static let isPad = UIDevice.current.userInterfaceIdiom == .pad
@@ -97,6 +103,11 @@ struct NewestOnPhone: View {
                             busy: opening == video.id
                         )
                         .onTapGesture { open(video) }
+                        .contextMenu {
+                            Button { open(video) } label: { Label("Play", systemImage: "play") }
+                            Button { cast(video) } label: { Label("Play on TV", systemImage: "tv") }
+                            Button { share(video) } label: { Label("Share", systemImage: "square.and.arrow.up") }
+                        }
                     }
                 }
                 .padding(.bottom, HomeView.sectionGap)
@@ -106,9 +117,24 @@ struct NewestOnPhone: View {
         // Allowed in Settings, or in Internal Storage, while this was not looked at.
         .onChange(of: isActive) { if $0 { model.refresh() } }
         .onChange(of: phase) { if $0 == .active { model.refresh() } }
+        .onChange(of: connected) { if $0 { send() } }
+        // Closed without a TV: the next one connected is for something else.
+        .onChange(of: picker.isShowing) { if !$0, !connected { toCast = nil } }
+        .sheet(item: $sharing) { ShareSheet(items: [$0.url]) }
     }
 
     private func open(_ video: LocalVideoAsset) {
+        fetch(video) { url in
+            LocalVideosModel.lastPlayedID = video.id
+            PlaybackSession.shared.play(MediaItem(title: video.title, url: url, isLocal: true))
+        }
+    }
+
+    private func share(_ video: LocalVideoAsset) {
+        fetch(video) { sharing = SharedFile(url: $0) }
+    }
+
+    private func fetch(_ video: LocalVideoAsset, then: @escaping (URL) -> Void) {
         guard opening == nil else { return }
         opening = video.id
         Task {
@@ -117,10 +143,36 @@ struct NewestOnPhone: View {
                 onFailed("Couldn't open that video. It may still be in iCloud.")
                 return
             }
-            LocalVideosModel.lastPlayedID = video.id
-            PlaybackSession.shared.play(MediaItem(title: video.title, url: url, isLocal: true))
+            then(url)
         }
     }
+
+    private var connected: Bool { panura.isTVConnected || chromecast.isConnected }
+
+    private func cast(_ video: LocalVideoAsset) {
+        toCast = CastQueueItem(
+            id: video.id, title: video.displayTitle(showExtension: false),
+            payload: .photo(localIdentifier: video.id), posterImage: video.thumbnail
+        )
+        if connected { send() } else { picker.open() }
+    }
+
+    private func send() {
+        guard let item = toCast else { return }
+        toCast = nil
+        picker.isShowing = false
+        if panura.isCasting || chromecast.isCasting {
+            // Asked, because there is something on the TV to lose.
+            CastFlow.shared.pendingQueue = item
+        } else {
+            CastFlow.shared.replace(with: [item])
+        }
+    }
+}
+
+private struct SharedFile: Identifiable {
+    let id = UUID()
+    let url: URL
 }
 
 /// A row of cards that runs off the side.

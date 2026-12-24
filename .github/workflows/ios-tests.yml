@@ -77,9 +77,24 @@ jobs:
             -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16 Pro Max" \
             -only-testing:PanuraTests \
+            -resultBundlePath build/tests.xcresult \
             test 2>&1 | tee build/xcodebuild.log
 
       # As annotations, which can be read without signing in.
+      # The segments the cast tests built, to be played somewhere: a hosted Mac
+      # cannot play HLS itself.
+      - name: Export attachments
+        if: always()
+        run: |
+          mkdir -p attachments
+          xcrun xcresulttool export attachments --path build/tests.xcresult --output-path attachments || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-attachments
+          path: attachments/
+          if-no-files-found: ignore
+
       - name: Report results
         if: always()
         run: |

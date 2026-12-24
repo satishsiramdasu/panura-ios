@@ -2,18 +2,16 @@ import AVFoundation
 import AudioToolbox
 import Foundation
 
-/// A video on this phone, served to a Chromecast as HLS and prepared as the
-/// television asks for it.
+/// A video on this phone, served as HLS and prepared as the screen asks for it.
 ///
 /// The alternative was converting the whole film first: a two-gigabyte file
 /// meant minutes of waiting before the first frame. Here the file is cut into
-/// segments of about six seconds at its own keyframes, and each is built when
-/// the TV fetches it — the picture copied as it is, the chosen audio track
-/// copied or encoded to stereo AAC — so playback starts at once and a seek is
-/// just a request for a different segment.
+/// segments of a few seconds, and each is built when the TV fetches it, so
+/// playback starts at once and a seek is just a request for a different segment.
 ///
-/// **H.264 only, for now.** A picture that has to be re-encoded (HEVC, Dolby
-/// Vision, HDR) still goes through `CastTranscoder`'s whole-file conversion.
+/// An H.264 picture is cut at its own keyframes and copied as it is. Any other
+/// (HEVC, Dolby Vision, HDR) is converted a segment at a time: see
+/// `LivePicture`. The chosen audio track is copied or encoded to stereo AAC.
 ///
 /// **Transport stream, not fragmented MP4.** The receiver forces TS hints for
 /// every HLS load (`receiver.html`, shared with live Android senders), and TS
@@ -27,11 +25,19 @@ import Foundation
 final class LocalStream: @unchecked Sendable {
     enum Failure: Error { case unsupported, unreadable }
 
-    static let targetSeconds = 6.0
+    /// How long a segment should be. The first are short: a player waits for
+    /// one or two of them whole before it shows anything.
+    static func wanted(_ segment: Int) -> Double { segment < 2 ? 2 : 5 }
+
     private static let offset: Int64 = 180_000
     private static let videoPID = 0x0100
     private static let audioPID = 0x0101
     private static let pmtPID = 0x1000
+
+    /// In every address, so that no screen can answer for one video with what
+    /// it kept of another.
+    let token = String(UUID().uuidString.prefix(8)).lowercased()
+    var path: String { "local/\(token)" }
 
     let duration: Double
     /// Segment starts, each on a keyframe, with the end of the film appended.
@@ -42,8 +48,11 @@ final class LocalStream: @unchecked Sendable {
     /// Set when the chosen track is already AAC-LC in stereo or mono and can
     /// be copied: what an ADTS header needs to say about it.
     private let copiedAudio: (sampleRate: Double, channels: Int)?
+    /// Of a picture that is copied. One that is converted brings its own.
     private let parameterSets: [[UInt8]]
     private let nalLength: Int
+    /// Set when the picture is converted.
+    private let conversion: AVVideoComposition?
 
     private let lock = NSCondition()
     private var ready: [Int: Data] = [:]
@@ -56,7 +65,8 @@ final class LocalStream: @unchecked Sendable {
     private init(
         asset: AVURLAsset, video: AVAssetTrack, audio: AVAssetTrack?,
         copiedAudio: (sampleRate: Double, channels: Int)?,
-        parameterSets: [[UInt8]], nalLength: Int, bounds: [CMTime], duration: Double
+        parameterSets: [[UInt8]], nalLength: Int, conversion: AVVideoComposition?,
+        bounds: [CMTime], duration: Double
     ) {
         self.asset = asset
         self.video = video
@@ -64,30 +74,79 @@ final class LocalStream: @unchecked Sendable {
         self.copiedAudio = copiedAudio
         self.parameterSets = parameterSets
         self.nalLength = nalLength
+        self.conversion = conversion
         self.bounds = bounds
         self.duration = duration
     }
 
-    /// Whether `url` can be streamed this way: an H.264 picture.
-    static func canStream(_ url: URL) async -> Bool {
+    /// Whether the picture of `url` can be copied as it is: H.264.
+    static func canCopy(_ url: URL) async -> Bool {
         guard let track = try? await AVURLAsset(url: url).loadTracks(withMediaType: .video).first,
               let description = try? await track.load(.formatDescriptions).first
         else { return false }
+        return isH264(description)
+    }
+
+    private static func isH264(_ description: CMFormatDescription) -> Bool {
         let codec = CMFormatDescriptionGetMediaSubType(description)
         return codec == kCMVideoCodecType_H264 || codec == fourCC("avc3")
     }
 
-    /// Reads what the stream needs up front: the parameter sets, the audio
-    /// track's shape, and every keyframe — the one pass over the file, which
-    /// reads it without decoding a frame.
-    static func open(_ url: URL, audioTrack index: Int?) async throws -> LocalStream {
+    /// Reads what the stream needs up front and builds the first segment: the
+    /// TV asks for it next anyway, and a file this cannot be done to is found
+    /// out here, while there is still another way to send it.
+    static func open(_ url: URL, audioTrack index: Int?, converting: Bool = false) async throws -> LocalStream {
+        let stream = try await prepare(url, audioTrack: index, converting: converting)
+        let works = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: stream.segment(0) != nil) }
+        }
+        guard works else {
+            stream.close()
+            throw Failure.unreadable
+        }
+        return stream
+    }
+
+    private static func prepare(_ url: URL, audioTrack index: Int?, converting: Bool) async throws -> LocalStream {
         let asset = AVURLAsset(url: url)
         guard let video = try await asset.loadTracks(withMediaType: .video).first,
               let description = try await video.load(.formatDescriptions).first
         else { throw Failure.unreadable }
-        let codec = CMFormatDescriptionGetMediaSubType(description)
-        guard codec == kCMVideoCodecType_H264 || codec == fourCC("avc3") else { throw Failure.unsupported }
+        let length = try await asset.load(.duration)
+        var written = (sets: [[UInt8]](), nalLength: 4)
+        var conversion: AVVideoComposition?
+        let bounds: [CMTime]
+        if converting {
+            let made = try await LivePicture.composition(for: video, length: length)
+            conversion = made
+            bounds = evenBounds(frame: made.frameDuration, end: length)
+        } else {
+            guard isH264(description) else { throw Failure.unsupported }
+            written = parameterSets(of: description)
+            bounds = try indexBounds(video: video, end: length)
+                ?? keyframeBounds(asset: asset, video: video, end: length)
+        }
 
+        let sounds = try await asset.loadTracks(withMediaType: .audio)
+        let audio = index.flatMap { sounds.indices.contains($0) ? sounds[$0] : nil }
+        var copied: (sampleRate: Double, channels: Int)?
+        if let audio, let format = try await audio.load(.formatDescriptions).first,
+           let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
+           CMFormatDescriptionGetMediaSubType(format) == kAudioFormatMPEG4AAC,
+           asbd.mFormatFlags == 0 || asbd.mFormatFlags == 2,   // AAC-LC; HE-AAC is re-encoded
+           (1...2).contains(asbd.mChannelsPerFrame),
+           adtsFrequencyIndex(asbd.mSampleRate) != nil {
+            copied = (asbd.mSampleRate, Int(asbd.mChannelsPerFrame))
+        }
+
+        return LocalStream(
+            asset: asset, video: video, audio: audio, copiedAudio: copied,
+            parameterSets: written.sets, nalLength: written.nalLength, conversion: conversion,
+            bounds: bounds, duration: length.seconds
+        )
+    }
+
+    private static func parameterSets(of description: CMFormatDescription) -> (sets: [[UInt8]], nalLength: Int) {
         var sets: [[UInt8]] = []
         var count = 0
         var header: Int32 = 4
@@ -105,26 +164,45 @@ final class LocalStream: @unchecked Sendable {
                 sets.append(Array(UnsafeBufferPointer(start: pointer, count: size)))
             }
         }
+        return (sets, Int(header))
+    }
 
-        let sounds = try await asset.loadTracks(withMediaType: .audio)
-        let audio = index.flatMap { sounds.indices.contains($0) ? sounds[$0] : nil }
-        var copied: (sampleRate: Double, channels: Int)?
-        if let audio, let format = try await audio.load(.formatDescriptions).first,
-           let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
-           CMFormatDescriptionGetMediaSubType(format) == kAudioFormatMPEG4AAC,
-           asbd.mFormatFlags == 0 || asbd.mFormatFlags == 2,   // AAC-LC; HE-AAC is re-encoded
-           (1...2).contains(asbd.mChannelsPerFrame),
-           adtsFrequencyIndex(asbd.mSampleRate) != nil {
-            copied = (asbd.mSampleRate, Int(asbd.mChannelsPerFrame))
+    /// For a picture that is converted, which can begin a segment on any frame.
+    private static func evenBounds(frame: CMTime, end: CMTime) -> [CMTime] {
+        var bounds = [CMTime.zero]
+        while let last = bounds.last {
+            let frames = (wanted(bounds.count - 1) / frame.seconds).rounded()
+            let next = last + CMTimeMultiply(frame, multiplier: Int32(frames))
+            // No sliver at the end.
+            if (end - next).seconds < 1 { break }
+            bounds.append(next)
         }
+        bounds.append(end)
+        return bounds
+    }
 
-        let length = try await asset.load(.duration)
-        let bounds = try keyframeBounds(asset: asset, video: video, end: length)
-        return LocalStream(
-            asset: asset, video: video, audio: audio, copiedAudio: copied,
-            parameterSets: sets, nalLength: Int(header), bounds: bounds,
-            duration: length.seconds
-        )
+    /// Keyframes out of the file's own index, which reads none of the film.
+    /// Nil where there is no such index to walk.
+    private static func indexBounds(video: AVAssetTrack, end: CMTime) -> [CMTime]? {
+        guard video.canProvideSampleCursors, let cursor = video.makeSampleCursorAtFirstSampleInDecodeOrder()
+        else { return nil }
+        var bounds: [CMTime] = []
+        while true {
+            let time = cursor.presentationTimeStamp
+            let due = bounds.last.map { (time - $0).seconds >= wanted(bounds.count - 1) - 0.05 } ?? true
+            if due, cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue {
+                bounds.append(time)
+                // Over the frames that cannot be the next one.
+                let ahead = CMTime(seconds: wanted(bounds.count - 1) - 0.2, preferredTimescale: 90_000)
+                _ = cursor.stepByDecodeTime(ahead, wasPinned: nil)
+                // Where that moved nothing, the step below does.
+                if cursor.presentationTimeStamp > time { continue }
+            }
+            if cursor.stepInDecodeOrder(byCount: 1) != 1 { break }
+        }
+        guard !bounds.isEmpty else { return nil }
+        bounds.append(end)
+        return bounds
     }
 
     private static func keyframeBounds(asset: AVAsset, video: AVAssetTrack, end: CMTime) throws -> [CMTime] {
@@ -137,7 +215,7 @@ final class LocalStream: @unchecked Sendable {
         while let sample = output.copyNextSampleBuffer() {
             guard CMSampleBufferGetNumSamples(sample) > 0, isKeyframe(sample) else { continue }
             let time = CMSampleBufferGetPresentationTimeStamp(sample)
-            if let last = bounds.last, (time - last).seconds < targetSeconds { continue }
+            if let last = bounds.last, (time - last).seconds < wanted(bounds.count - 1) - 0.05 { continue }
             bounds.append(time)
         }
         guard !bounds.isEmpty else { throw Failure.unreadable }
@@ -153,7 +231,7 @@ final class LocalStream: @unchecked Sendable {
         var text = """
         #EXTM3U
         #EXT-X-VERSION:3
-        #EXT-X-TARGETDURATION:\(Int((lengths.max() ?? Self.targetSeconds).rounded(.up)))
+        #EXT-X-TARGETDURATION:\(Int((lengths.max() ?? 1).rounded(.up)))
         #EXT-X-MEDIA-SEQUENCE:0
         #EXT-X-PLAYLIST-TYPE:VOD
 
@@ -179,7 +257,15 @@ final class LocalStream: @unchecked Sendable {
         }
         lock.broadcast()
         let deadline = Date().addingTimeInterval(60)
+        var tries = 0
         while ready[n] == nil, !closed {
+            // It gave up: iOS takes the decoder away from an app that leaves
+            // the screen, and gives it back when it returns.
+            if producing == nil {
+                tries += 1
+                guard tries <= 2 else { return nil }
+                restart(from: n)
+            }
             if !lock.wait(until: deadline) { return nil }
         }
         for key in ready.keys where key < n - 2 || key > n + 10 { ready[key] = nil }
@@ -202,7 +288,19 @@ final class LocalStream: @unchecked Sendable {
         generation += 1
         producing = n
         let current = generation
-        Thread { [self] in produce(from: n, generation: current) }.start()
+        let thread = Thread { [self] in
+            if !produce(from: n, generation: current) { gaveUp(generation: current) }
+        }
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+
+    private func gaveUp(generation g: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard g == generation else { return }
+        producing = nil
+        lock.broadcast()
     }
 
     private func isCurrent(_ g: Int) -> Bool {
@@ -226,12 +324,31 @@ final class LocalStream: @unchecked Sendable {
         return g == generation && !closed
     }
 
-    private func produce(from start: Int, generation g: Int) {
-        guard let reader = try? AVAssetReader(asset: asset) else { return }
+    /// Builds from segment `start` to the end of the film, or until something
+    /// else is wanted. False when the file could not be read on.
+    private func produce(from start: Int, generation g: Int) -> Bool {
+        guard let reader = try? AVAssetReader(asset: asset) else { return false }
         reader.timeRange = CMTimeRange(start: bounds[start], end: bounds[bounds.count - 1])
-        let videoOut = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
-        videoOut.alwaysCopiesSampleData = false
-        reader.add(videoOut)
+        let picture: PictureSource
+        if let conversion {
+            let out = AVAssetReaderVideoCompositionOutput(
+                videoTracks: [video], videoSettings: LivePicture.frameSettings
+            )
+            out.videoComposition = conversion
+            out.alwaysCopiesSampleData = false
+            guard reader.canAdd(out), let encoder = PictureEncoder(
+                size: conversion.renderSize, rate: 1 / conversion.frameDuration.seconds
+            ) else { return false }
+            reader.add(out)
+            picture = .converted(ConvertedPicture(
+                output: out, encoder: encoder, edges: bounds[start..<(bounds.count - 1)]
+            ))
+        } else {
+            let out = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
+            out.alwaysCopiesSampleData = false
+            reader.add(out)
+            picture = .copied(out)
+        }
 
         var sound: SoundSource?
         if let audio {
@@ -245,7 +362,7 @@ final class LocalStream: @unchecked Sendable {
                 sound = .encoded(out, encoder)
             }
         }
-        guard reader.startReading() else { return }
+        guard reader.startReading() else { return false }
         defer { reader.cancelReading() }
 
         var audioQueue: [(pts: Int64, frame: [UInt8])] = []
@@ -262,8 +379,24 @@ final class LocalStream: @unchecked Sendable {
 
         var n = start
         var writer = TSWriter(audio: sound != nil)
-        while let sample = videoOut.copyNextSampleBuffer() {
-            guard isCurrent(g) else { return }
+        var written = (sets: parameterSets, nalLength: nalLength)
+
+        /// Ends segment `n`, with the sound up to its edge, and begins the next.
+        func turn() -> Bool {
+            let edge = Self.ticks(bounds[n + 1])
+            fillAudio(until: edge)
+            while let first = audioQueue.first, first.pts < edge {
+                writer.audio(first.frame, pts: first.pts + Self.offset)
+                audioQueue.removeFirst()
+            }
+            guard publish(n, writer.data, generation: g) else { return false }
+            n += 1
+            writer = TSWriter(audio: sound != nil)
+            return true
+        }
+
+        while let sample = picture.next() {
+            guard isCurrent(g) else { return true }
             guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
             let pts = Self.ticks(CMSampleBufferGetPresentationTimeStamp(sample))
             let decode = CMSampleBufferGetDecodeTimeStamp(sample)
@@ -271,15 +404,10 @@ final class LocalStream: @unchecked Sendable {
             let keyframe = Self.isKeyframe(sample)
 
             if keyframe, n + 1 < bounds.count - 1, pts >= Self.ticks(bounds[n + 1]) {
-                let edge = Self.ticks(bounds[n + 1])
-                fillAudio(until: edge)
-                while let first = audioQueue.first, first.pts < edge {
-                    writer.audio(first.frame, pts: first.pts + Self.offset)
-                    audioQueue.removeFirst()
-                }
-                guard publish(n, writer.data, generation: g) else { return }
-                n += 1
-                writer = TSWriter(audio: sound != nil)
+                guard turn() else { return true }
+            }
+            if keyframe, conversion != nil, let made = CMSampleBufferGetFormatDescription(sample) {
+                written = Self.parameterSets(of: made)
             }
 
             fillAudio(until: dts + 27_000)
@@ -287,18 +415,24 @@ final class LocalStream: @unchecked Sendable {
                 writer.audio(first.frame, pts: first.pts + Self.offset)
                 audioQueue.removeFirst()
             }
-            writer.video(annexB(sample, keyframe: keyframe), pts: pts + Self.offset, dts: dts + Self.offset)
+            let unit = Self.annexB(sample, sets: keyframe ? written.sets : [], nalLength: written.nalLength)
+            writer.video(unit, pts: pts + Self.offset, dts: dts + Self.offset)
         }
+        guard isCurrent(g) else { return true }
+        if reader.status == .failed || picture.failed { return false }
+        // Sound that outlasts the picture still has its segments.
+        while n < bounds.count - 2 { guard turn() else { return true } }
         fillAudio(until: .max)
         for frame in audioQueue { writer.audio(frame.frame, pts: frame.pts + Self.offset) }
         _ = publish(n, writer.data, generation: g)
+        return true
     }
 
     /// AVCC to Annex B: an access unit delimiter, the parameter sets in front
     /// of every keyframe, and a start code in place of each length.
-    private func annexB(_ sample: CMSampleBuffer, keyframe: Bool) -> [UInt8] {
+    private static func annexB(_ sample: CMSampleBuffer, sets: [[UInt8]], nalLength: Int) -> [UInt8] {
         var out: [UInt8] = [0, 0, 0, 1, 0x09, 0xF0]
-        if keyframe { for set in parameterSets { out += [0, 0, 0, 1] + set } }
+        for set in sets { out += [0, 0, 0, 1] + set }
         guard let block = CMSampleBufferGetDataBuffer(sample) else { return out }
         let size = CMBlockBufferGetDataLength(block)
         var bytes = [UInt8](repeating: 0, count: size)
@@ -337,6 +471,27 @@ final class LocalStream: @unchecked Sendable {
 
     private static func fourCC(_ string: String) -> FourCharCode {
         string.utf8.reduce(0) { ($0 << 8) + FourCharCode($1) }
+    }
+}
+
+// MARK: - picture
+
+/// Where a segment's frames come from: out of the file as they are, or
+/// converted on the way.
+private enum PictureSource {
+    case copied(AVAssetReaderOutput)
+    case converted(ConvertedPicture)
+
+    func next() -> CMSampleBuffer? {
+        switch self {
+        case let .copied(output): return output.copyNextSampleBuffer()
+        case let .converted(picture): return picture.next()
+        }
+    }
+
+    var failed: Bool {
+        if case let .converted(picture) = self { return picture.failed }
+        return false
     }
 }
 

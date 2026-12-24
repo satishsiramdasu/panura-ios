@@ -140,10 +140,9 @@ extension HelpEntry {
             televisions accept the video and then decode it wrongly — the file \
             is fine, which is why the same clip looks right on the phone.
 
-            Panura spots this before sending and converts a standard copy first. \
-            If your television handles Dolby Vision properly, choose "Send \
-            original" while it is converting and Panura will remember that for \
-            that TV.
+            Panura spots this and changes the picture to standard colour as it \
+            plays. If your television handles Dolby Vision properly, press "Send \
+            original" on the cast page and Panura will remember that for that TV.
             """
         ),
         HelpEntry(

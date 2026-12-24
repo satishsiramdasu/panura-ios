@@ -232,6 +232,8 @@ struct ChromecastControlView: View {
 
                     muxUnavailableNote
 
+                    LiveConversionNote()
+
                     HStack(spacing: 10) {
                         audioPicker
                         subtitlePicker
@@ -445,6 +447,28 @@ extension EnvironmentValues {
     var castPageClose: () -> Void {
         get { self[CastPageCloseKey.self] }
         set { self[CastPageCloseKey.self] = newValue }
+    }
+}
+
+/// Said while a picture is changed for this screen, with the way out of it:
+/// some televisions show the original correctly, and only the person watching
+/// can tell.
+struct LiveConversionNote: View {
+    @ObservedObject private var flow = CastFlow.shared
+
+    var body: some View {
+        if let live = flow.live {
+            VStack(spacing: 10) {
+                Text(live.note)
+                    .font(.caption)
+                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                if live.original {
+                    PanelAction(text: "Send original", icon: "paperplane") { flow.sendOriginal() }
+                }
+            }
+        }
     }
 }
 

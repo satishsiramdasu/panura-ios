@@ -10,8 +10,9 @@ import Foundation
 /// decoder plays it perfectly, which is why the same video looks right on the
 /// phone. The weak link is the television, and it is not ours to fix.
 ///
-/// So anything the TV is likely to get wrong is exported to plain **H.264 SDR**
-/// first. The copy is cached, because converting the same holiday clip twice is
+/// So anything the TV is likely to get wrong is made into plain **H.264 SDR**:
+/// while it plays, in `LocalStream`, or for a file that cannot be done to, here,
+/// as a whole and before it is sent. The copy is cached, because converting the same holiday clip twice is
 /// pure waste, and it lives in the temporary directory so the system can reclaim
 /// it on its own terms.
 ///
@@ -45,6 +46,16 @@ enum CastTranscoder {
         /// copied across as they are. Seconds rather than minutes, and no
         /// quality lost, which is worth a branch of its own.
         var isRepackageOnly: Bool { self == .containerForChromecast }
+
+        /// Said while it happens as the video plays. Only for a judgement: a
+        /// limit of the screen is nobody's concern once the video is on it.
+        var note: String? {
+            switch self {
+            case .dolbyVision: return "Dolby Vision, changed to standard colour as it plays."
+            case .hdr: return "HDR, changed to standard colour as it plays."
+            case .hevcForChromecast, .containerForChromecast: return nil
+            }
+        }
 
         /// True where the conversion exists because a *display* may get it
         /// wrong, which only the person watching can confirm. The Chromecast

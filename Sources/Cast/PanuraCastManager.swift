@@ -444,13 +444,48 @@ final class PanuraCastManager: ObservableObject {
         return !String(decoding: head, as: UTF8.self).contains("#EXTM3U")
     }
 
-    /// Sends a file being cut into segments as the browser asks. See `LocalStream`.
+    /// Sends a file being cut into segments as the screen asks. See `LocalStream`.
     func castLocalStream(_ stream: LocalStream, title: String, subtitles: [(track: SubtitleTrack, url: URL)]) {
-        beginWebCast(title: title, id: "file:segments")
+        start()
+        guard isServerRunning else {
+            stream.close()
+            return
+        }
+        let id = "file:" + stream.token
+        if target == .web {
+            beginWebCast(title: title, id: id)
+            server.streamURL = nil
+            server.headers = [:]
+            server.localStream = stream
+            sendToBrowser(stream.path + "/index.m3u8", title: title, subtitles: subtitles)
+            return
+        }
+
+        guard let ip = PanuraCastServer.localIPv4() else {
+            stream.close()
+            lastError = "No Wi-Fi address — the TV has no way to reach this device."
+            return
+        }
         server.streamURL = nil
         server.headers = [:]
+        server.masterOverride = nil
+        server.remux = nil
         server.localStream = stream
-        sendToBrowser("local/index.m3u8", title: title, subtitles: subtitles)
+
+        isCasting = true
+        streamTitle = title
+        castID = id
+        mode = "proxy"
+        pendingDirect = nil
+
+        var message = CastMessage(type: "stream")
+        message.streamUrl = "http://\(ip):\(PanuraCastServer.httpPort)/\(stream.path)/index.m3u8"
+        message.proxyUrl = message.streamUrl
+        message.title = title
+        message.mode = "proxy"
+        message.headers = [:]
+        server.send(message)
+        log("local file as segments")
     }
 
     /// Stops what is playing but stays discoverable, so the next cast needs no
@@ -557,7 +592,7 @@ final class PanuraCastManager: ObservableObject {
         server.remux = nil
         server.localStream = stream
         chromecastRelay = .file
-        return URL(string: "http://\(ip):\(PanuraCastServer.httpPort)/local/index.m3u8")
+        return URL(string: "http://\(ip):\(PanuraCastServer.httpPort)/\(stream.path)/index.m3u8")
     }
 
     /// Drops a muxing session, and with it the segments it is holding.

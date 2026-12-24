@@ -478,13 +478,13 @@ final class PanuraCastServer: NSObject {
             return .raw(200, "OK", headers) { try $0.write(data) }
         }
 
-        http["/local/:name"] = { [weak self] request in
+        http["/local/:token/:name"] = { [weak self] request in
             if request.method.uppercased() == "OPTIONS" { return Self.preflight }
             guard let self, let stream = self.localStream, let name = request.params[":name"],
-                  let ip = Self.localIPv4()
+                  stream.token == request.params[":token"], let ip = Self.localIPv4()
             else { return .notFound }
             if name == "index.m3u8" {
-                return Self.playlist(Data(stream.playlist(root: "http://\(ip):\(Self.httpPort)/local").utf8))
+                return Self.playlist(Data(stream.playlist(root: "http://\(ip):\(Self.httpPort)/\(stream.path)").utf8))
             }
             guard let number = Int(name.replacingOccurrences(of: ".ts", with: "")),
                   let data = stream.segment(number)

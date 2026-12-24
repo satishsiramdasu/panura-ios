@@ -43,6 +43,7 @@ struct PanuraCastControlView: View {
                         posterImage: flow.nowPlaying?.posterImage
                     )
                     if let browserNote { note(browserNote) }
+                    LiveConversionNote()
                     if !playback.isLive { scrubber }
                     transport
                     // Audio, subtitles and volume in one row: three controls
