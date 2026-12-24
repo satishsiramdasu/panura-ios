@@ -85,6 +85,51 @@ final class PlaybackSessionTests: XCTestCase {
         XCTAssertFalse(field.isFirstResponder, "the keyboard came back")
     }
 
+    /// Every page answers a swipe from the edge, the ones that stay alive while
+    /// they are closed as well, and Home and the browser leave it alone.
+    func testASwipeGoesBackFromEveryPage() async throws {
+        let shell = Shell.shared
+        func settle() async throws { try await Task.sleep(nanoseconds: 700_000_000) }
+        shell.open(.home)
+        try await settle()
+        XCTAssertNil(BackSwipe.action, "Home has nowhere to go back to")
+        let root = try XCTUnwrap(AppWindow.current?.rootViewController?.view)
+        let swipes = (root.gestureRecognizers ?? []).compactMap { $0 as? UIScreenEdgePanGestureRecognizer }
+        XCTAssertEqual(swipes.filter(\.isEnabled).count, 1, "one swipe for the whole pile")
+
+        for (place, isOpen) in [
+            (Shell.Place.videos, { shell.section == .videos }), (.links, { shell.links }), (.saved, { shell.saved }),
+            (.library(.history), { shell.library != nil }), (.settings(nil), { shell.settings != nil }),
+        ] as [(Shell.Place, () -> Bool)] {
+            shell.open(place)
+            try await settle()
+            XCTAssertTrue(isOpen(), "\(place) did not open")
+            try XCTUnwrap(BackSwipe.action, "\(place) has no way back")()
+            try await settle()
+            XCTAssertFalse(isOpen(), "\(place) is still open")
+            XCTAssertEqual(shell.section, .home)
+        }
+
+        // A page over a page: one step at a time.
+        shell.open(.links)
+        shell.open(.settings(.playback))
+        try await settle()
+        try XCTUnwrap(BackSwipe.action)()
+        try await settle()
+        if shell.settings != nil {
+            try XCTUnwrap(BackSwipe.action)()
+            try await settle()
+        }
+        XCTAssertNil(shell.settings)
+        XCTAssertTrue(shell.links)
+        try XCTUnwrap(BackSwipe.action)()
+        XCTAssertFalse(shell.links)
+        shell.open(.browser)
+        try await settle()
+        XCTAssertNil(BackSwipe.action, "the browser's own swipe")
+        shell.open(.home)
+    }
+
     /// A video of the library is the same one wherever Photos keeps it.
     func testALibraryVideoKeepsItsPlaceWhenItsFileMoves() throws {
         let store = BrowsingStore.shared

@@ -68,56 +68,39 @@ struct RootTabView: View {
 
     // MARK: pages
 
-    /// Highest last: each covers the ones before it.
-    private enum Level {
-        case section, links, saved, library, settings, cast
-    }
-
-    /// The one on top of all that are open.
-    private var front: Level {
-        if picker.controlsOpen { return .cast }
-        if shell.settings != nil { return .settings }
-        if shell.library != nil { return .library }
-        if shell.saved { return .saved }
-        return shell.links ? .links : .section
-    }
-
     private var pages: some View {
-        let front = front
-        return ZStack {
+        ZStack {
             layer(.home) { HomeView().id(look.key) }
             layer(.web) { BrowserView(pendingAddress: $shell.pendingAddress) }
             layer(.videos) { LocalVideosView().id(look.key) }
             // Only there while a source is open.
-            if shell.section == .ftp {
-                ServersView()
-                    .id(look.key)
-                    .modifier(Shown(isFront: front == .section))
-            }
+            if shell.section == .ftp { ServersView().id(look.key).modifier(Shown(level: .section(.ftp))) }
 
-            if shell.links { StreamView().modifier(Shown(isFront: front == .links)).zIndex(2) }
+            if shell.links { StreamView().modifier(Shown(level: .links)).zIndex(2) }
             // Kept while it is closed, so a long list is where it was left.
             DownloadsPage()
                 .id(look.key)
-                .modifier(Shown(isOn: shell.saved, isFront: front == .saved))
+                .modifier(Shown(level: .saved, isOn: shell.saved))
                 .zIndex(2.1)
             if let tab = shell.library {
-                LibraryPage(tab: tab).modifier(Shown(isFront: front == .library)).zIndex(2.2)
+                LibraryPage(tab: tab).modifier(Shown(level: .library)).zIndex(2.2)
             }
             if let request = shell.settings {
                 SettingsView(start: request.screen)
                     .id(request.id)
-                    .modifier(Shown(isFront: front == .settings))
+                    .modifier(Shown(level: .settings))
                     .zIndex(2.3)
             }
             if picker.controlsOpen {
                 CastSessionView()
                     .environment(\.castPageClose, { picker.controlsOpen = false })
+                    .environment(\.pageLevel, .cast)
                     .transition(.move(edge: .bottom))
                     .zIndex(3)
             }
         }
         .animation(.easeOut(duration: 0.25), value: picker.controlsOpen)
+        .pilesSwipeBack()
     }
 
     private func layer<Content: View>(
@@ -126,21 +109,25 @@ struct RootTabView: View {
         let isOn = shell.section == section
         return content()
             .environment(\.destinationIsActive, isOn)
-            .modifier(Shown(isOn: isOn, isFront: isOn && front == .section))
+            .modifier(Shown(level: .section(section), isOn: isOn))
             .zIndex(isOn ? 1 : 0)
     }
 }
 
-/// There or not, without being taken apart. Only the page in front takes taps, a
-/// swipe back, and is read out: one under it is still drawn, and its buttons
-/// would answer through any gap in the page above.
+/// There or not, without being taken apart. Only the page in front takes taps and
+/// is read out: one under it is still drawn, and its buttons would answer through
+/// any gap in the page above.
 private struct Shown: ViewModifier {
+    // What `PageLevel.front` is read from.
+    @ObservedObject private var shell = Shell.shared
+    @ObservedObject private var picker = CastPicker.shared
+    let level: PageLevel
     var isOn = true
-    let isFront: Bool
 
     func body(content: Content) -> some View {
+        let isFront = PageLevel.front == level
         content
-            .environment(\.pageInFront, isFront)
+            .environment(\.pageLevel, level)
             .opacity(isOn ? 1 : 0)
             .allowsHitTesting(isFront)
             .accessibilityHidden(!isFront)

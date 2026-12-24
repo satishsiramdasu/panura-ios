@@ -1,15 +1,58 @@
 import SwiftUI
 import UIKit
 
-private struct PageInFrontKey: EnvironmentKey { static let defaultValue = true }
+/// Where a page is in the app's pile, each over the ones before it.
+enum PageLevel: Hashable {
+    case section(AppDestination)
+    case links, saved, library, settings, cast
+
+    /// The one on top of all that are open.
+    @MainActor
+    static var front: PageLevel {
+        if CastPicker.shared.controlsOpen { return .cast }
+        let shell = Shell.shared
+        if shell.settings != nil { return .settings }
+        if shell.library != nil { return .library }
+        if shell.saved { return .saved }
+        return shell.links ? .links : .section(shell.section)
+    }
+}
+
+private struct PageLevelKey: EnvironmentKey { static let defaultValue: PageLevel? = nil }
 
 extension EnvironmentValues {
-    /// False for a page that stays alive under another one. Only the one in front
-    /// answers a swipe.
-    var pageInFront: Bool {
-        get { self[PageInFrontKey.self] }
-        set { self[PageInFrontKey.self] = newValue }
+    /// Nil outside the pile: in something presented over the whole app.
+    var pageLevel: PageLevel? {
+        get { self[PageLevelKey.self] }
+        set { self[PageLevelKey.self] = newValue }
     }
+}
+
+/// What Back does on each page of the pile.
+///
+/// Asked when a finger comes in from the edge, and not kept switched on and off
+/// as pages come and go: a page that stays alive while it is closed was not told
+/// it had been opened, and swiping back on Saved Videos did nothing.
+@MainActor
+enum BackSwipe {
+    final class Page {
+        var action: () -> Void = {}
+    }
+
+    private static var pages: [PageLevel: [Page]] = [:]
+
+    fileprivate static func add(_ page: Page, at level: PageLevel) {
+        remove(page, at: level)
+        pages[level, default: []].append(page)
+    }
+
+    fileprivate static func remove(_ page: Page, at level: PageLevel) {
+        pages[level]?.removeAll { $0 === page }
+    }
+
+    /// The front page's way back, if it has one. The newest where a page has two:
+    /// what to do with a selection stands in for its bar.
+    static var action: (() -> Void)? { pages[PageLevel.front]?.last?.action }
 }
 
 extension View {
@@ -17,14 +60,27 @@ extension View {
     func swipesBack(_ action: @escaping () -> Void) -> some View {
         modifier(SwipesBack(action: action))
     }
+
+    /// The one swipe of all the pages in the pile.
+    func pilesSwipeBack() -> some View {
+        background { EdgeSwipe(action: { BackSwipe.action }).accessibilityHidden(true) }
+    }
 }
 
 private struct SwipesBack: ViewModifier {
-    @Environment(\.pageInFront) private var inFront
+    @Environment(\.pageLevel) private var level
+    @State private var page = BackSwipe.Page()
     let action: () -> Void
 
     func body(content: Content) -> some View {
-        content.background { EdgeSwipe(isOn: inFront, action: action).accessibilityHidden(true) }
+        // Always the newest: what Back does depends on what the page shows.
+        page.action = action
+        return content
+            .background {
+                if level == nil { EdgeSwipe(action: { action }).accessibilityHidden(true) }
+            }
+            .onAppear { if let level { BackSwipe.add(page, at: level) } }
+            .onDisappear { if let level { BackSwipe.remove(page, at: level) } }
     }
 }
 
@@ -35,15 +91,13 @@ private struct SwipesBack: ViewModifier {
 /// and close without moving, and the one step back is often inside the page, with
 /// nothing under it to show.
 private struct EdgeSwipe: UIViewRepresentable {
-    let isOn: Bool
-    let action: () -> Void
+    /// What going back does now. Nil where there is nowhere to go, and the touch
+    /// is left to whatever is under it.
+    let action: () -> (() -> Void)?
 
     func makeUIView(context: Context) -> EdgeSwipeAnchor { EdgeSwipeAnchor() }
 
-    func updateUIView(_ view: EdgeSwipeAnchor, context: Context) {
-        view.action = action
-        view.swipe.isEnabled = isOn
-    }
+    func updateUIView(_ view: EdgeSwipeAnchor, context: Context) { view.action = action }
 
     static func dismantleUIView(_ view: EdgeSwipeAnchor, coordinator: ()) { view.detach() }
 }
@@ -52,8 +106,8 @@ private final class EdgeSwipeAnchor: UIView, UIGestureRecognizerDelegate {
     /// How far the finger has to come for letting go to mean Back.
     private static let enough: CGFloat = 60
 
-    var action: () -> Void = {}
-    private(set) lazy var swipe: UIScreenEdgePanGestureRecognizer = {
+    var action: () -> (() -> Void)? = { nil }
+    private lazy var swipe: UIScreenEdgePanGestureRecognizer = {
         let swipe = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(moved))
         swipe.edges = .left
         swipe.delegate = self
@@ -88,6 +142,10 @@ private final class EdgeSwipeAnchor: UIView, UIGestureRecognizerDelegate {
         arrow.removeFromSuperview()
     }
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        action() != nil
+    }
+
     /// A list under the finger waits to hear that this is not a swipe back, which
     /// it hears at once for a touch anywhere but the edge.
     func gestureRecognizer(
@@ -103,7 +161,9 @@ private final class EdgeSwipeAnchor: UIView, UIGestureRecognizerDelegate {
         case .began:
             ready = false
             tick.prepare()
-            arrow.come(into: host, at: swipe.location(in: host).y)
+            // Not into the page's own view, which SwiftUI keeps for itself.
+            let window = host.window ?? host
+            arrow.come(into: window, at: swipe.location(in: window).y)
         case .changed:
             let now = far >= Self.enough
             if now, !ready { tick.impactOccurred() }
@@ -113,7 +173,7 @@ private final class EdgeSwipeAnchor: UIView, UIGestureRecognizerDelegate {
             let speed = swipe.velocity(in: host).x
             arrow.leave()
             // A flick counts before it is far; one turned back on does not at all.
-            if (ready && speed > -200) || (far > 20 && speed > 600) { action() }
+            if (ready && speed > -200) || (far > 20 && speed > 600) { action()?() }
         default:
             arrow.leave()
         }

@@ -139,6 +139,17 @@ final class StoreScreenshots: XCTestCase {
         XCTAssertTrue(settings.staticTexts["Panura"].firstMatch.isHittable)
         settings.terminate()
 
+        // Opened from Home, where they have been waiting closed.
+        let home = open("home")
+        home.staticTexts["Internal Storage"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        keep("s7-home-to-videos")
+        XCTAssertFalse(home.staticTexts["Panura"].firstMatch.isHittable)
+        swipeBack(home)
+        keep("s7-home-to-videos-back")
+        XCTAssertTrue(home.staticTexts["Panura"].firstMatch.isHittable, "from Internal Storage")
+        home.terminate()
+
         for page in ["library", "saved", "videos"] {
             let app = open(page)
             swipeBack(app)

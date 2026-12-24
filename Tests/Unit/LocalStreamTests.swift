@@ -182,7 +182,8 @@ final class LocalStreamTests: XCTestCase {
         writer.startSession(atSourceTime: .zero)
 
         // Whichever the writer has room for: it holds one back until the other
-        // has caught up.
+        // has caught up. Given up on once it takes nothing for a minute, however
+        // long the whole of it is: a busy Mac makes a few frames a second.
         var frame = 0, second = 0, waits = 0
         while frame < seconds * 30 || (sound && second < seconds) {
             if frame < seconds * 30, picture.isReadyForMoreMediaData {
@@ -194,10 +195,12 @@ final class LocalStreamTests: XCTestCase {
                 guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
                 else { throw Fixture.unavailable }
                 frame += 1
+                waits = 0
                 if frame == seconds * 30 { picture.markAsFinished() }
             } else if sound, second < seconds, tone.isReadyForMoreMediaData {
                 XCTAssertTrue(tone.append(try Self.tone(second: second)))
                 second += 1
+                waits = 0
                 if second == seconds { tone.markAsFinished() }
             } else {
                 waits += 1
