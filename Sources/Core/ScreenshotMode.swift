@@ -143,6 +143,7 @@ enum ScreenshotMode {
     /// next launch.
     static func seedDefaults() {
         guard isActive else { return }
+        Task { @MainActor in TypingWatch.start() }
         let defaults = UserDefaults.standard
         // Each launch says what Home it is of; the simulator keeps the last one.
         defaults.set(screen == "newcomer" || screen == "welcome", forKey: "home_newcomer")

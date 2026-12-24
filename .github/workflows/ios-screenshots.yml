@@ -39,7 +39,7 @@ on:
       shots:
         description: 'What to capture'
         type: choice
-        options: [store, pages, player, touch, all]
+        options: [store, pages, player, touch, typing, all]
         default: store
       mac:
         description: 'Which Mac to run on'
@@ -48,7 +48,7 @@ on:
         default: macos-15
 
 concurrency:
-  group: ios-screenshots-${{ github.ref }}
+  group: ios-screenshots-${{ github.ref }}-${{ inputs.shots }}
   cancel-in-progress: true
 
 jobs:
@@ -133,6 +133,7 @@ jobs:
             pages)  only=PanuraScreenshots/StoreScreenshots/testCapturePages ;;
             player) only=PanuraScreenshots/StoreScreenshots/testCapturePlayerControls ;;
             touch)  only=PanuraScreenshots/StoreScreenshots/testSwipesAndTaps ;;
+            typing) only=PanuraScreenshots/StoreScreenshots/testTypingStays ;;
             all)    only=PanuraScreenshots ;;
             *)      only=PanuraScreenshots/StoreScreenshots/testCaptureStoreScreenshots ;;
           esac
@@ -153,10 +154,10 @@ jobs:
             # -resultBundlePath is how the screenshots come back: every capture
             # is an attachment inside it.
             #
-            # Except for the touch test, which waits: a simulator busy setting
+            # Except for the touch tests, which wait: a simulator busy setting
             # itself up took 22 seconds to deliver one tap, and what the app did
             # under that says nothing about the app.
-            if [ "${{ inputs.shots }}" = touch ]; then
+            if [ "${{ inputs.shots }}" = touch ] || [ "${{ inputs.shots }}" = typing ]; then
               xcodebuild -project PanuraPlayer.xcodeproj -scheme PanuraPlayer -configuration Debug \
                 -destination "platform=iOS Simulator,name=$device" build-for-testing > "build/$name-build.log" 2>&1 || true
               id=$(xcrun simctl list devices available | grep -F "$device (" | tail -1 | grep -oE '[0-9A-F-]{36}')
@@ -178,10 +179,11 @@ jobs:
               -resultBundlePath "build/$name.xcresult" \
               -only-testing:"$only" \
               test > "build/$name.log" 2>&1 || ok=1
-            if [ "${{ inputs.shots }}" = touch ]; then
-              # Who put the keyboard away, and when.
+            if [ "${{ inputs.shots }}" = touch ] || [ "${{ inputs.shots }}" = typing ]; then
+              # Who put the keyboard away, and when, and what a web page behind
+              # was doing.
               xcrun simctl spawn "$id" log show --last 40m --style compact \
-                --predicate 'process == "PanuraPlayer" AND eventMessage CONTAINS "typing ended"' \
+                --predicate 'process == "PanuraPlayer" AND (eventMessage BEGINSWITH "typing:" OR (subsystem == "com.apple.WebKit" AND (eventMessage CONTAINS "didCommitLoad" OR eventMessage CONTAINS "didFinishLoad" OR eventMessage CONTAINS "to launch")))' \
                 > "build/$name-typing.log" 2>&1 || true
             fi
             echo "::endgroup::"
@@ -315,7 +317,7 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
           name: screenshot-logs
           path: build/*.log

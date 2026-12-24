@@ -108,9 +108,6 @@ final class StoreScreenshots: XCTestCase {
         let app = open("links")
         app.textFields.firstMatch.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15))
-        // And stays until somebody sends it away.
-        Thread.sleep(forTimeInterval: 8)
-        XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard closed by itself")
         keep("s1-links-typing")
         // Where Home has Internal Storage and Direct Links.
         for (x, y) in [(0.2, 0.2), (0.5, 0.3), (0.2, 0.45)] {
@@ -164,6 +161,22 @@ final class StoreScreenshots: XCTestCase {
         shoot("s8-landscape", screen: "player-landscape", settle: Settle.controls, tree: false)
         shoot("s8-landscape-vlc", screen: "player-landscape", settle: Settle.controls, tree: false,
               extra: ["-player_engine_mode", "vlc"])
+    }
+
+    /// The keyboard stays until somebody sends it away, whatever finishes loading
+    /// behind the page meanwhile.
+    func testTypingStays() throws {
+        let app = open("links")
+        app.textFields.firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 30))
+        for n in 1...16 {
+            Thread.sleep(forTimeInterval: 5)
+            guard app.keyboards.firstMatch.exists else {
+                keep("t1-closed")
+                return XCTFail("the keyboard closed by itself, look \(n)")
+            }
+        }
+        keep("t1-typing")
     }
 
     private func open(_ screen: String) -> XCUIApplication {
