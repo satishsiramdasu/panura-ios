@@ -105,14 +105,12 @@ final class StoreScreenshots: XCTestCase {
     /// its page, and a swipe from the left edge goes back one. Only on pages that
     /// stand still, for the reason at the top.
     func testSwipesAndTaps() throws {
-        shoot("s0-portrait", screen: "player-portrait", settle: Settle.controls * 2, tree: false)
-        shoot("s0-landscape", screen: "player-landscape", settle: Settle.controls, tree: false)
-        shoot("s0-landscape-vlc", screen: "player-landscape", settle: Settle.controls, tree: false,
-              extra: ["-player_engine_mode", "vlc"])
-
         let app = open("links")
         app.textFields.firstMatch.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15))
+        // And stays until somebody sends it away.
+        Thread.sleep(forTimeInterval: 8)
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard closed by itself")
         keep("s1-links-typing")
         // Where Home has Internal Storage and Direct Links.
         for (x, y) in [(0.2, 0.2), (0.5, 0.3), (0.2, 0.45)] {
@@ -160,6 +158,12 @@ final class StoreScreenshots: XCTestCase {
             XCTAssertTrue(app.staticTexts["Panura"].firstMatch.isHittable, page)
             app.terminate()
         }
+
+        // Last: a video keeps the Mac busy long after it is closed.
+        shoot("s8-portrait", screen: "player-portrait", settle: Settle.controls * 2, tree: false)
+        shoot("s8-landscape", screen: "player-landscape", settle: Settle.controls, tree: false)
+        shoot("s8-landscape-vlc", screen: "player-landscape", settle: Settle.controls, tree: false,
+              extra: ["-player_engine_mode", "vlc"])
     }
 
     private func open(_ screen: String) -> XCUIApplication {

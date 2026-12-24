@@ -158,7 +158,10 @@ final class KeyboardWatch: ObservableObject {
 
 @MainActor
 enum Keyboard {
-    static func dismiss() {
+    static func dismiss(file: String = #fileID, line: Int = #line) {
+        #if DEBUG
+        NSLog("typing ended by %@:%ld", file, line)
+        #endif
         UIApplication.shared.sendAction(
             #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
         )

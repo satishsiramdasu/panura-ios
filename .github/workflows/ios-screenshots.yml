@@ -152,6 +152,23 @@ jobs:
             #
             # -resultBundlePath is how the screenshots come back: every capture
             # is an attachment inside it.
+            #
+            # Except for the touch test, which waits: a simulator busy setting
+            # itself up took 22 seconds to deliver one tap, and what the app did
+            # under that says nothing about the app.
+            if [ "${{ inputs.shots }}" = touch ]; then
+              xcodebuild -project PanuraPlayer.xcodeproj -scheme PanuraPlayer -configuration Debug \
+                -destination "platform=iOS Simulator,name=$device" build-for-testing > "build/$name-build.log" 2>&1 || true
+              id=$(xcrun simctl list devices available | grep -F "$device (" | tail -1 | grep -oE '[0-9A-F-]{36}')
+              xcrun simctl bootstatus "$id" -b > /dev/null
+              cores=$(sysctl -n hw.ncpu)
+              for n in $(seq 1 30); do
+                load=$(sysctl -n vm.loadavg | awk '{print int($2)}')
+                [ "$load" -lt "$cores" ] && break
+                sleep 10
+              done
+              mark "simulator calm: load $load on $cores cores"
+            fi
             ok=0
             xcodebuild \
               -project PanuraPlayer.xcodeproj \
@@ -161,6 +178,12 @@ jobs:
               -resultBundlePath "build/$name.xcresult" \
               -only-testing:"$only" \
               test > "build/$name.log" 2>&1 || ok=1
+            if [ "${{ inputs.shots }}" = touch ]; then
+              # Who put the keyboard away, and when.
+              xcrun simctl spawn "$id" log show --last 40m --style compact \
+                --predicate 'process == "PanuraPlayer" AND eventMessage CONTAINS "typing ended"' \
+                > "build/$name-typing.log" 2>&1 || true
+            fi
             echo "::endgroup::"
 
             # Export before deciding anything: a test that failed half way still
