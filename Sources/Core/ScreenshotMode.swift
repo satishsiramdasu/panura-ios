@@ -77,7 +77,11 @@ enum ScreenshotMode {
             IPTVStore.writeCache(playlist, text: channels)
             IPTVStore.writeCache(playlist, section: .movies, text: films)
             HomeView.open(playlist)
-            if screen == "playlist-films" { await IPTVStore.shared.loadSection(.movies) }
+            if screen == "playlist-films" {
+                // Its films can only be asked for once it is open.
+                await IPTVStore.shared.load(playlist)
+                await IPTVStore.shared.loadSection(.movies)
+            }
         case "options":
             try? await Task.sleep(nanoseconds: 9_000_000_000)
             BrowserChrome.shared.openOptions()
