@@ -173,15 +173,24 @@ struct IPTVView: View {
     private var columns: [GridItem] {
         guard grid else { return [GridItem(.flexible())] }
         let width = edges.size.width > 0 ? edges.size.width : 390
-        let across: Int
+        return Array(
+            repeating: GridItem(.flexible(), spacing: 10, alignment: .top),
+            count: Self.across(width, posters: poster)
+        )
+    }
+
+    /// Three posters side by side on any phone held upright, the widest of which is
+    /// 440 points; a channel's logo is legible smaller, so one more of those.
+    static func across(_ width: CGFloat, posters: Bool) -> Int {
+        let films: Int
         switch width {
-        case ..<420: across = 3
-        case ..<600: across = 4
-        case ..<840: across = 5
-        case ..<1100: across = 6
-        default: across = 7
+        case ..<480: films = 3
+        case ..<600: films = 4
+        case ..<840: films = 5
+        case ..<1100: films = 6
+        default: films = 7
         }
-        return Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: across)
+        return posters ? films : films + 1
     }
 
     // MARK: a channel or a film

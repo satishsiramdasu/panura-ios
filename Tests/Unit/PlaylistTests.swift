@@ -117,6 +117,13 @@ final class PlaylistTests: XCTestCase {
         XCTAssertEqual(channels.map(\.group), ["News, Sport", "Films", "Kids", nil, nil])
     }
 
+    func testThreePostersAndFourChannelsAcrossAPhone() {
+        for width in [320, 375, 393, 402, 430, 440] as [CGFloat] {
+            XCTAssertEqual(IPTVView.across(width, posters: true), 3, "\(width)")
+            XCTAssertEqual(IPTVView.across(width, posters: false), 4, "\(width)")
+        }
+    }
+
     // MARK: adding and changing
 
     func testAPlaylistThatDoesNotOpenIsNotSaved() async {
