@@ -202,7 +202,7 @@ private struct AudioPanel<Model: PlayerEngine>: View {
 
                 PanelDivider()
                 PanelHeading("Audio Settings")
-                PanelAction(
+                PlayerPanelAction(
                     title: "Preferred audio language",
                     note: language.isEmpty ? "None" : language,
                     trailing: "Change"
@@ -283,7 +283,7 @@ private struct SubtitlePanel<Model: PlayerEngine>: View {
                 }
             }
             PanelRadio(title: "Disable", selected: model.currentSubtitleId < 0) { model.selectSubtitle(-1) }
-            PanelAction(title: "Open local subtitle") { importing = true }
+            PlayerPanelAction(title: "Open local subtitle") { importing = true }
 
             if model.supportsSubtitleDelay {
                 PanelStepper(
@@ -299,17 +299,17 @@ private struct SubtitlePanel<Model: PlayerEngine>: View {
 
             PanelDivider()
             PanelHeading("Subtitle Settings")
-            PanelAction(
+            PlayerPanelAction(
                 title: "Preferred subtitle language",
                 note: language.isEmpty ? "None" : language,
                 trailing: "Change"
             ) { page = .language }
-            PanelAction(
+            PlayerPanelAction(
                 title: "Subtitle text encoding",
                 note: Self.name(of: encoding, in: SubtitlePreferencesView.encodings),
                 trailing: "Change"
             ) { page = .encoding }
-            PanelAction(
+            PlayerPanelAction(
                 title: "Subtitle font",
                 note: Self.name(of: font, in: SubtitlePreferencesView.fonts),
                 trailing: "Change"

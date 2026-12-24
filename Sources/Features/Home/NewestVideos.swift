@@ -1,0 +1,139 @@
+import Photos
+import SwiftUI
+
+/// The newest videos in the photo library, for Home.
+@MainActor
+private final class NewestVideos: NSObject, ObservableObject, PHPhotoLibraryChangeObserver {
+    enum Access { case unasked, allowed, refused }
+
+    private nonisolated static let most = 12
+
+    @Published private(set) var access: Access = .unasked
+    @Published private(set) var videos: [LocalVideoAsset] = []
+    private var watching = false
+
+    func refresh() {
+        switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
+        case .notDetermined: access = .unasked
+        case .authorized, .limited:
+            access = .allowed
+            if !watching {
+                watching = true
+                PHPhotoLibrary.shared().register(self)
+            }
+            Task { await load() }
+        default: access = .refused
+        }
+    }
+
+    func ask() async {
+        _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        refresh()
+    }
+
+    private func load() async {
+        let found = await Task.detached(priority: .userInitiated) { () -> [LocalVideoAsset] in
+            let options = PHFetchOptions()
+            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+            // A few more than are shown: some may be waiting to be resumed.
+            options.fetchLimit = Self.most * 2
+            var list: [LocalVideoAsset] = []
+            PHAsset.fetchAssets(with: .video, options: options).enumerateObjects { asset, _, _ in
+                let name = PHAssetResource.assetResources(for: asset).first?.originalFilename ?? "Video"
+                list.append(LocalVideoAsset(id: asset.localIdentifier, title: name, asset: asset))
+            }
+            return list
+        }.value
+        if videos.map(\.id) != found.map(\.id) { videos = found }
+    }
+
+    /// Without the ones already waiting to be resumed.
+    func shown(without resuming: Set<String>) -> [LocalVideoAsset] {
+        Array(videos.filter { !resuming.contains($0.title) }.prefix(Self.most))
+    }
+
+    nonisolated func photoLibraryDidChange(_ change: PHChange) {
+        Task { @MainActor in self.refresh() }
+    }
+}
+
+/// On This Phone: the newest videos here, or the offer to show them.
+struct NewestOnPhone: View {
+    /// The titles in Continue Watching, which is above this.
+    let resuming: Set<String>
+    let isActive: Bool
+    let onFailed: (String) -> Void
+
+    @StateObject private var model = NewestVideos()
+    @State private var opening: String?
+    @Environment(\.scenePhase) private var phase
+
+    private static let isPad = UIDevice.current.userInterfaceIdiom == .pad
+
+    var body: some View {
+        let videos = model.shown(without: resuming)
+        VStack(spacing: 0) {
+            if model.access == .unasked {
+                StartRow(
+                    icon: Self.isPad ? "ipad" : "iphone",
+                    title: "Your newest videos, here",
+                    note: "iOS will ask you first",
+                    action: "Show"
+                ) { Task { await model.ask() } }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, HomeView.sectionGap)
+            } else if !videos.isEmpty {
+                SectionTitle(title: Self.isPad ? "On This iPad" : "On This iPhone", action: "Show all") {
+                    Shell.shared.open(.videos)
+                }
+                HomeRow {
+                    ForEach(videos) { video in
+                        HomePosterCard(
+                            key: video.id,
+                            title: video.displayTitle(showExtension: false),
+                            picture: .library(video.id),
+                            fallback: "film",
+                            chip: video.durationLabel,
+                            busy: opening == video.id
+                        )
+                        .onTapGesture { open(video) }
+                    }
+                }
+                .padding(.bottom, HomeView.sectionGap)
+            }
+        }
+        .onAppear { model.refresh() }
+        // Allowed in Settings, or in Internal Storage, while this was not looked at.
+        .onChange(of: isActive) { if $0 { model.refresh() } }
+        .onChange(of: phase) { if $0 == .active { model.refresh() } }
+    }
+
+    private func open(_ video: LocalVideoAsset) {
+        guard opening == nil else { return }
+        opening = video.id
+        Task {
+            defer { opening = nil }
+            guard let url = await LocalVideosModel.resolveURL(localIdentifier: video.id) else {
+                onFailed("Couldn't open that video. It may still be in iCloud.")
+                return
+            }
+            LocalVideosModel.lastPlayedID = video.id
+            PlaybackSession.shared.play(MediaItem(title: video.title, url: url, isLocal: true))
+        }
+    }
+}
+
+/// A row of cards that runs off the side.
+struct HomeRow<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: 12) { content }
+                .padding(.leading, 16)
+                .padding(.trailing, 48)
+        }
+        .frame(height: 126)
+        .padding(.top, 10)
+    }
+}

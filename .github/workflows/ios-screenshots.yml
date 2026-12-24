@@ -36,6 +36,16 @@ on:
         type: choice
         options: [both, iphone, ipad]
         default: both
+      shots:
+        description: 'What to capture'
+        type: choice
+        options: [store, pages, player, all]
+        default: store
+      mac:
+        description: 'Which Mac to run on'
+        type: choice
+        options: [macos-15, macos-15-intel]
+        default: macos-15
 
 concurrency:
   group: ios-screenshots
@@ -43,7 +53,7 @@ concurrency:
 
 jobs:
   capture:
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac || 'macos-15' }}
     # 35, not 60: a good run is ~16 minutes, and macOS bills at 10x. The first
     # hang here held a runner for the full hour before anyone could see why.
     timeout-minutes: 35
@@ -64,7 +74,20 @@ jobs:
           xcode-version: latest-stable
 
       - name: Install XcodeGen
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+        # Homebrew carries no ready-made Intel build and compiles it from source,
+        # which takes longer than the tests. The project's own release runs on
+        # both; the checksum pins it.
+        run: |
+          if [ "$(uname -m)" = x86_64 ]; then
+            cd "$RUNNER_TEMP"
+            curl -fsSL --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+            echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip" | shasum -a 256 -c -
+            unzip -q xcodegen.zip
+            echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+            xcodegen/bin/xcodegen --version
+          else
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -105,6 +128,13 @@ jobs:
           swift Tools/make-demo-clip.swift Resources/screenshot-demo.mp4 14
           mark "clip rendered ($(du -h Resources/screenshot-demo.mp4 | cut -f1))"
 
+          case "${{ inputs.shots }}" in
+            pages)  only=PanuraScreenshots/StoreScreenshots/testCapturePages ;;
+            player) only=PanuraScreenshots/StoreScreenshots/testCapturePlayerControls ;;
+            all)    only=PanuraScreenshots ;;
+            *)      only=PanuraScreenshots/StoreScreenshots/testCaptureStoreScreenshots ;;
+          esac
+
           shoot () {
             name="$1"; device="$2"
             echo "::group::$name — $device"
@@ -127,7 +157,7 @@ jobs:
               -configuration Debug \
               -destination "platform=iOS Simulator,name=$device" \
               -resultBundlePath "build/$name.xcresult" \
-              -only-testing:PanuraScreenshots \
+              -only-testing:"$only" \
               test > "build/$name.log" 2>&1 || ok=1
             echo "::endgroup::"
 

@@ -110,7 +110,9 @@ enum AdPolicy {
     /// Counts this launch. Called once, at startup, before anything asks.
     static func noteLaunch() {
         let defaults = UserDefaults.standard
-        defaults.set(defaults.integer(forKey: launchCountKey) + 1, forKey: launchCountKey)
+        let before = defaults.integer(forKey: launchCountKey)
+        if before == 0 { Newcomer.arrive() }
+        defaults.set(before + 1, forKey: launchCountKey)
     }
 
     /// Whether this is one of the first two launches.
@@ -170,7 +172,8 @@ enum AdPolicy {
     /// unit's own schedule, and the only questions are whether ads are on and
     /// whether this is somebody's first time in the app.
     static var allowsBanner: Bool {
-        FeatureFlags.adsEnabled && !isFirstSession
+        // And none beside a Home that holds only our own cards.
+        FeatureFlags.adsEnabled && !isFirstSession && !Newcomer.isNew
     }
 
     // MARK: the qualifier

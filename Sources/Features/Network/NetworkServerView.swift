@@ -1,135 +1,139 @@
 import SwiftUI
 
-/// What is inside one server: a directory listing with a breadcrumb.
+/// What is inside one file server: a folder at a time, under the way to it.
 ///
-/// There is no "connect" step because there is nothing to confirm — opening a
-/// server *is* listing it, and a connect screen that succeeds and then shows
-/// you another screen is a step that exists only to be got past.
-///
-/// It no longer carries the list of servers, or the way to add one. Both live
-/// in `ServersView`, which shows this only once something is open and takes
-/// over again the moment it closes.
+/// There is no "connect" step, because there is nothing to confirm: opening a
+/// server is listing it.
 struct NetworkServerView: View {
     @ObservedObject private var browser = NetworkBrowser.shared
-    @Environment(\.screenChrome) private var chrome
+    @State private var query = ""
 
-    var body: some View {
-        listing
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(PanuraTheme.background)
+    private var shown: [NetworkBrowser.Entry] {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return browser.entries }
+        return browser.entries.filter { $0.name.range(of: text, options: .caseInsensitive) != nil }
     }
 
-    // MARK: controls
+    var body: some View {
+        FloatingPage {
+            VStack(spacing: 0) {
+                head
+                list
+            }
+        } bar: {
+            FloatingControls(home: browser.levels.count <= 1, onBack: up) {
+                FloatingField(text: $query, prompt: "Search this folder")
+            } end: {
+                FloatingSeat {
+                    FloatingBarButton(icon: "arrow.clockwise", label: "Refresh") { browser.refresh() }
+                }
+            }
+        }
+        // It was a search of the folder it was in.
+        .onChange(of: browser.levels) { _ in query = "" }
+    }
 
-    private func button(_ glyph: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: glyph)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(PanuraTheme.accent)
-                .frame(width: 34, height: 34)
+    private func up() {
+        if browser.levels.count > 1 { browser.up() } else { browser.close() }
+    }
+
+    /// The way here. It scrolls rather than wraps: a path four folders into a
+    /// share is longer than a phone is wide.
+    private var head: some View {
+        HStack(spacing: 8) {
+            if browser.levels.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 2) {
+                        ForEach(browser.levels) { level in crumb(level) }
+                    }
+                }
+            } else {
+                Spacer(minLength: 0)
+            }
+            Text(shown.isEmpty ? "" : shown.count == 1 ? "1 item" : "\(shown.count) items")
+                .font(.footnote)
+                .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                .fixedSize()
+        }
+        .frame(height: 40)
+        .padding(.leading, 8)
+        .padding(.trailing, 16)
+    }
+
+    @ViewBuilder
+    private func crumb(_ level: NetworkBrowser.Level) -> some View {
+        let last = level == browser.levels.last
+        if level != browser.levels.first {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(PanuraTheme.onSurfaceVariant)
+        }
+        Button { browser.go(to: level) } label: {
+            Text(level.name)
+                .font(.footnote.weight(last ? .bold : .regular))
+                .foregroundStyle(last ? PanuraTheme.accent : PanuraTheme.onSurfaceVariant)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(label)
+        .disabled(last)
     }
-
-    // MARK: listing
 
     @ViewBuilder
-    private var listing: some View {
-        VStack(spacing: 0) {
-            // At the top folder the breadcrumb would only repeat the header.
-            if browser.levels.count > 1 {
-                HStack(spacing: 0) {
-                    button("chevron.left", label: "Up a folder") { browser.up() }
-                    crumbs
-                }
-                .padding(.leading, 8)
-            }
-            if browser.isLoading {
-                VStack(spacing: 8) {
-                    ProgressView()
-                    Text("Reading the folder…")
-                        .font(.footnote)
-                        .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let failure = browser.failure, browser.entries.isEmpty {
-                Text(failure)
-                    .font(.footnote)
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.horizontal, 32)
-            } else {
-                // A `ScrollView` and a `LazyVStack` rather than a `List`, for
-                // one reason: the header and the tab strip slide away as this
-                // is scrolled, and the probe that measures it has to find a
-                // `UIScrollView` by walking up from inside the content. A
-                // `List` recycles its rows, so a probe in one of them attaches
-                // and detaches as you scroll. Nothing else is lost — this
-                // listing has no swipe actions, unlike the server list above.
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(browser.entries) { entry in
-                            VStack(spacing: 0) {
-                                Button { open(entry) } label: { entryRow(entry) }
-                                    .buttonStyle(.plain)
-                                Divider().overlay(PanuraTheme.outlineVariant)
-                            }
-                        }
+    private var list: some View {
+        if browser.entries.isEmpty, browser.isLoading {
+            LoadingNote(text: "Reading the folder…")
+        } else if let failure = browser.failure, browser.entries.isEmpty {
+            EmptyNote(icon: "folder.badge.questionmark", title: "Could not open that", text: failure)
+        } else if browser.entries.isEmpty {
+            EmptyNote(
+                icon: "folder", title: "Nothing to play here",
+                text: "This folder has no videos in it. Folders and playable files are all this list shows."
+            )
+        } else if shown.isEmpty {
+            EmptyNote(
+                icon: "magnifyingglass", title: "Nothing by that name",
+                text: "Only this folder is searched, not the ones inside it."
+            )
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(shown) { entry in
+                        Button { open(entry) } label: { row(entry) }
+                            .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 16)
-                    .scrollAwayChrome(.ftp)
                 }
+                .padding(.horizontal, 16)
+                FloatingListEnd()
             }
+            .scrollDismissesKeyboard(.immediately)
         }
     }
 
-    private var crumbs: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(browser.levels) { level in
-                    if level != browser.levels.first {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                    }
-                    Button { browser.go(to: level) } label: {
-                        Text(level.name)
-                            .font(.caption.weight(level == browser.levels.last ? .semibold : .regular))
-                            .foregroundStyle(
-                                level == browser.levels.last
-                                    ? PanuraTheme.onSurface : PanuraTheme.onSurfaceVariant
-                            )
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        }
-    }
-
-    private func entryRow(_ entry: NetworkBrowser.Entry) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: entry.isDirectory ? "folder.fill" : "play.rectangle.fill")
-                .font(.system(size: 16))
-                .foregroundStyle(entry.isDirectory ? PanuraTheme.tertiary : PanuraTheme.accent)
-                .frame(width: 30)
+    private func row(_ entry: NetworkBrowser.Entry) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: entry.isDirectory ? "folder" : "play.rectangle")
+                .font(.system(size: 18))
+                .foregroundStyle(entry.isDirectory ? PanuraTheme.onSurfaceVariant : PanuraTheme.accent)
+                .frame(width: 24)
             Text(entry.name)
                 .font(.subheadline)
+                .foregroundStyle(PanuraTheme.onSurface)
                 .lineLimit(2)
-            Spacer(minLength: 8)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if entry.isDirectory {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(PanuraTheme.onSurfaceVariant)
             }
         }
-        .padding(.vertical, 6)
-        .contentShape(Rectangle())
+        .padding(.horizontal, 14)
+        .frame(minHeight: 52)
+        .glassCard()
+        .contentShape(GlassShape.card)
     }
 
     private func open(_ entry: NetworkBrowser.Entry) {
@@ -138,72 +142,6 @@ struct NetworkServerView: View {
         } else {
             ShowQueues.shared.offer(Shows.queue(file: entry, in: browser))
             PlaybackSession.shared.play(NetworkBrowser.item(for: entry))
-        }
-    }
-}
-
-/// Host, credentials, and where to start.
-struct NetworkServerForm: View {
-    @State var server: NetworkServer
-    @Binding var password: String
-    var onSave: (NetworkServer) -> Void
-    var onCancel: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Picker("Kind", selection: $server.scheme) {
-                        ForEach(NetworkServer.Scheme.allCases) { scheme in
-                            Text(scheme.label).tag(scheme)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                } footer: {
-                    Text(server.scheme.detail)
-                }
-
-                Section("Server") {
-                    TextField("Name (optional)", text: $server.name)
-                    TextField("Address or IP", text: $server.host)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    TextField(
-                        "Port (default \(server.scheme.defaultPort))",
-                        value: $server.port,
-                        format: .number
-                    )
-                    .keyboardType(.numberPad)
-                    TextField("Folder or share", text: $server.path)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-
-                Section {
-                    TextField("Username", text: $server.user)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("Password", text: $password)
-                } header: {
-                    Text("Sign in")
-                } footer: {
-                    // Said plainly because it is the one thing people hesitate
-                    // over, and because it is true: see `Keychain`.
-                    Text("Leave both empty for a guest or anonymous server. The password is kept in the iOS keychain on this device and is never sent anywhere but to this server.")
-                }
-            }
-            .navigationTitle("File server")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: onCancel)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { onSave(server) }
-                        .disabled(server.host.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
         }
     }
 }

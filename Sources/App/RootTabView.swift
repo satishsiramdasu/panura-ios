@@ -1,624 +1,189 @@
-import UIKit
 import SwiftUI
 
-/// The app's shell: one header, and every destination stacked below it. The
-/// header's seat names the section and opens the switcher; the tab strip is
-/// gone, as on Android.
+/// The app: the section in front, the pages over it, and the banner under both.
+/// Which of them is open is `Shell`'s.
 ///
-///     ShellHeader     mark · Panura · tagline or the TV      cast   menu
-///     content         the destination, then the cast bar
-///
-/// **The drawer is gone.** Navigation used to be a slide-over list on the phone
-/// and a rail on the iPad, with every destination in it including the ones you
-/// visit constantly. A list is the right shape for places you go rarely and the
-/// wrong one for places you live in — it hid the three main destinations behind
-/// a press, and the rail then spent iPad width restating them. The tabs say
-/// where you can be without being asked, and what is left over — Settings,
-/// Watch Later, Help, Report, Rate, About — is a menu, because none of those is
-/// a place you stay.
-///
-/// Home went with it, into the Browser tab as its landing screen. Four seats is
-/// the ceiling at phone width and Home is the one you leave immediately.
-///
-/// Still deliberately NOT a `TabView`: a `UITabBar` cannot draw a tab that
-/// joins the panel beneath it, and that join is what says the strip and the
-/// content are one thing.
-///
-/// Every destination stays composed and is hidden by opacity rather than being
-/// rebuilt. The browser owns a live `WKWebView`, a page mid-load and a set of
-/// detections; a trip to Home or to Videos must not cost any of that.
-/// Downloads is not a section: it is a page above the whole shell, like the cast
-/// page (see `DownloadsPage`), so it has no seat in this app.
+/// Home, the browser and this device's videos stay alive behind each other. The
+/// browser has a page mid-load and what it found on it, and a look at Home must
+/// not cost either.
 struct RootTabView: View {
-    @State private var selection: AppDestination = {
-        #if DEBUG
-        // The screenshot run opens each screen by launching into it rather than
-        // by tapping its way there — see ScreenshotMode.screen.
-        if ScreenshotMode.isActive {
-            switch ScreenshotMode.screen {
-            case "web", "found": return .web
-            case "videos", "player": return .videos
-            default: return .home
-            }
-        }
-        #endif
-        // Always Home: it offers the page you were reading and the video you were
-        // watching as cards, which is a better start than a section that was merely last.
-        return .home
-    }()
-
-    /// Watch Later is a sheet, for the reason Settings is one: it is somewhere
-    /// you go from wherever you are and come straight back out of. As a
-    /// destination it would be a place with no tab, and nothing in the strip
-    /// would look selected while you were in it.
-    /// The Library, and which tab it opens on — one value, not two.
-    ///
-    /// It was a flag plus a separate tab, and the sheet's content read the tab
-    /// as it stood when the sheet was built, which could be the previous one:
-    /// Later opened on Continue until a tab was touched. Presenting *by* the
-    /// tab hands the sheet the value it was opened with.
-    @State private var library: LibrarySheet.Tab?
-    /// Address typed on Home, waiting for the Browser to pick it up. The browser
-    /// owns its WebView across switches, so the hand-off has to be state here
-    /// rather than a fresh `BrowserView(url:)`.
-    @State private var pendingAddress: String?
+    @ObservedObject private var shell = Shell.shared
+    @ObservedObject private var look = Look.shared
     @ObservedObject private var session = BrowserSession.shared
     @ObservedObject private var playback = PlaybackSession.shared
-    @ObservedObject private var panuraCast = PanuraCastManager.shared
+    @ObservedObject private var panura = PanuraCastManager.shared
     @ObservedObject private var chromecast = CastManager.shared
-    /// The cast remote, opened from the bar.
-    ///
-    /// Not state of its own: the flag lives on `CastPicker` so any screen can
-    /// raise the page, and this is the one place that draws it.
-    private var showCastControls: Bool {
-        get { castPicker.controlsOpen }
-        nonmutating set { castPicker.controlsOpen = newValue }
-    }
-    /// The report sheet, reachable from the menu rather than only the browser.
-    @State private var showReport = false
-    @State private var showFAQ = false
-    @ObservedObject private var castFlow = CastFlow.shared
-    @ObservedObject private var castPicker = CastPicker.shared
-    /// Which Settings screen to land on, when something asked for one.
-    @State private var settingsDeepLink: SettingsScreen?
-    /// Settings is a sheet, not a destination. It is somewhere you go *from*
-    /// wherever you are and come back out of, which is what a sheet is; as a
-    /// destination it also had to carry the app's header, and every screen
-    /// pushed inside it then arrived wearing a different one.
-    @State private var showSettings = false
-    /// Network Stream, which is a sheet for the same reason Watch Later is:
-    /// a URL field and a Play button, used once and left. As a tab it was a
-    /// quarter of the row spent on something nobody opens twice in a session.
-    @State private var showStream = false
-    @ObservedObject private var chrome = ShellChrome.shared
-    @ObservedObject private var tabSet = TabSet.shared
-    /// From the menu, over every section.
-    @State private var showClearData = false
-    /// Downloads, opened from the header as a sheet.
-    @State private var showDownloads = false
+    @ObservedObject private var flow = CastFlow.shared
+    @ObservedObject private var picker = CastPicker.shared
     /// When this device's videos were opened, while they are.
     @State private var videosSince: Date?
-    /// Media Servers: its own page over the app, like Downloads.
-    @State private var showServers = false
 
-    var body: some View {
-        shell
-        .background(deepChrome.ignoresSafeArea())
-        // The header hides the moment you leave Home, and comes back when you
-        // return to it. Driven from the selection rather than from inside
-        // `select` so it is also right on launch and after a deep link.
-        .onChange(of: selection) { destination in
-            chrome.destinationChanged(to: destination)
-            if destination == .home { AdManager.shared.sectionClosed(since: videosSince) }
-            videosSince = destination == .videos ? Date() : nil
-        }
-        .onAppear { chrome.destinationChanged(to: selection) }
-        // One bottom edge for everything in the stack — the screen's, not the
-        // safe area's. The cast bar's own ground has to reach the bottom of the
-        // display, and it is the last thing on the screen now that the bottom
-        // bar is gone.
-        .ignoresSafeArea(.container, edges: .bottom)
-        // The one player presenter in the app. It used to be five — every
-        // screen that could start a video owned its own cover — and none of
-        // them could reopen it once the user had walked away, which is exactly
-        // what the bar has to do.
-        // `onDismiss` is where the browser player's interstitial lands: the
-        // player queues it on the way out and it is shown once this cover has
-        // actually gone, because one presenter cannot hold two presentations.
-        .fullScreenCover(item: $playback.presented, onDismiss: {
-            AdManager.shared.flushQueued()
-        }) { playing in
-            PlayerScreen(item: playing.item, playlist: playing.playlist)
-        }
-        // One screen for the whole of casting — getting the video ready, the
-        // conversion some TVs need, the hand-over, and then the controls. It
-        // used to open `PanuraCastControlView` whichever path was in use, so a
-        // Chromecast showed a screen wired to a receiver it was not talking to.
-        // `onDismiss` is where the cast exit ad lands. Stop calls
-        // `stopRemote()` and then dismisses this, so the ad is queued and
-        // shown once the sheet has gone — see `CastManager.noteCastExit`.
-        .sheet(isPresented: $showReport) {
-            ReportIssueSheet(pageURL: nil, source: "menu")
-        }
-        .sheet(isPresented: $showFAQ) { FAQView() }
-        // `onDismiss` on both: a sheet cannot present the player over
-        // itself, so it hands the item to the session and closes, and this is
-        // where the video actually starts. See
-        // `PlaybackSession.playWhenDismissed`.
-        .sheet(item: $library, onDismiss: { playback.flushPending() }) { tab in
-            LibrarySheet(tab: tab) { address in
-                library = nil
-                openInBrowser(address)
-            }
-        }
-        .onReceive(DownloadStore.shared.$presentRequest) { requested in
-            guard requested else { return }
-            DownloadStore.shared.presentRequest = false
-            withAnimation(.easeOut(duration: 0.25)) { showDownloads = true }
-        }
-        .onChange(of: showDownloads) { open in
-            if open { DownloadStore.shared.unseen = false }
-        }
-        .sheet(isPresented: $showSettings) {
-            SettingsView(deepLink: $settingsDeepLink) {
-                withAnimation(.easeOut(duration: 0.15)) { showClearData = true }
-            }
-        }
-        .task {
-            #if DEBUG
-            if ScreenshotMode.isActive, ScreenshotMode.screen == "settings" {
-                showSettings = true
-            }
-            // Both of these are sheets rather than destinations, so the capture
-            // run opens them instead of launching into them.
-            if ScreenshotMode.isActive, ScreenshotMode.screen == "stream" {
-                showStream = true
-            }
-            #endif
-        }
-        // Starting a cast anywhere in the app raises it, so the wait is never
-        // silent — a Dolby Vision clip can take minutes to convert, and without
-        // this the phone simply looked like it had stopped responding.
-        .onChange(of: castFlow.showing) { showing in
-            if showing { showCastControls = true }
-        }
-        // A cast served from this phone dies when the phone locks: iOS
-        // suspends the app and its server with it. So auto-lock is held off
-        // for exactly as long as one is running, and given back after.
-        .onChange(of: PhoneRelayNotice.reason(panura: panuraCast, chromecast: chromecast) != nil) { relaying in
-            UIApplication.shared.isIdleTimerDisabled = relaying
-        }
-        .onChange(of: showCastControls) { showing in
-            // Dismissing the screen clears a finished attempt, but never stops
-            // a conversion — Cancel is what does that, and it is on the screen.
-            //
-            // And it is where the cast exit ad lands: Stop queues it and
-            // closes the page, and it is shown once the page has gone.
-            if !showing {
-                castFlow.settle()
-                AdManager.shared.flushQueued()
-            }
-        }
-        .onOpenURL { CastPicker.shared.offer($0) }
-        // Nothing in release builds — see the modifier below.
-        .screenshotPlayer()
+    /// The address bar is on these two, so they wear the private session's colour.
+    private var showsPrivate: Bool {
+        session.privateMode && (shell.section == .home || shell.section == .web)
     }
 
-    /// The app, top to bottom: who it is, where you can go, where you are, and
-    /// the television when there is one.
-    ///
-    /// One header for the whole app rather than one per screen. A screen still
-    /// draws a bar of its own where it needs one — the browser's address pill
-    /// above all — but that bar is about the screen now, not about the app,
-    /// which is why the mark, the cast control and the menu moved up here and
-    /// stopped being repeated on four screens.
-    private var shell: some View {
-        // The banner is a row under the app rather than a `safeAreaInset` on it:
-        // an inset does not reach inside a `NavigationStack`, so Home scrolled
-        // its last rows under the ad and could not bring them out.
+    var body: some View {
+        // The banner is a row under the app and not an inset on it: an inset
+        // does not reach inside a `NavigationStack`, and lists ended under the ad.
         VStack(spacing: 0) {
             pages
             BannerStrip()
         }
-        .background(PanuraTheme.background)
+        .environment(\.playingCardShown, PlayingCardHost.isNeeded)
+        .environment(\.barFoot, AdPolicy.allowsBanner ? 0 : min(16, ScreenEdges.insets.bottom))
+        .environment(\.backdropGlow, showsPrivate ? ShellMetrics.privateTint : PanuraTheme.accent)
+        .pageBackdrop()
+        // To the screen's edge and not the safe area's, and no taller or shorter
+        // for the keyboard: bars stand on it by themselves.
+        .ignoresSafeArea(.all, edges: .bottom)
+        .modifier(ShellPresenters())
+        .onChange(of: shell.section) { section in
+            if section == .home { AdManager.shared.sectionClosed(since: videosSince) }
+            videosSince = section == .videos ? Date() : nil
+        }
+        .onReceive(DownloadStore.shared.$presentRequest) { requested in
+            guard requested else { return }
+            DownloadStore.shared.presentRequest = false
+            shell.open(.saved)
+        }
+        // Starting a cast raises its page, so a wait is never silent: a Dolby
+        // Vision video can take minutes to convert.
+        .onChange(of: flow.showing) { if $0 { picker.controlsOpen = true } }
+        // A cast this phone serves dies when the phone locks.
+        .onChange(of: PhoneRelayNotice.reason(panura: panura, chromecast: chromecast) != nil) {
+            UIApplication.shared.isIdleTimerDisabled = $0
+        }
+        // Closing the page clears a finished attempt but never stops a
+        // conversion, and is where the ad for leaving a cast is shown.
+        .onChange(of: picker.controlsOpen) { open in
+            guard !open else { return }
+            flow.settle()
+            AdManager.shared.flushQueued()
+        }
+        .onOpenURL { CastPicker.shared.offer($0) }
+        .screenshotPlayer()
     }
+
+    // MARK: pages
 
     private var pages: some View {
         ZStack {
-            VStack(spacing: 0) {
-                // Fixed: the header never slides away.
-                if selection == .videos {
-                    InnerPageHeader(title: "Internal Storage") { select(.home) }
-                } else {
-                    ShellBar(
-                        inBrowser: selection == .web,
-                        ground: deepChrome,
-                        onHome: { select(.home) },
-                        onDownloads: { withAnimation(.easeOut(duration: 0.25)) { showDownloads = true } }
-                    )
-                }
+            layer(.home) { HomeView().id(look.key) }
+            layer(.web) { BrowserView(pendingAddress: $shell.pendingAddress) }
+            layer(.videos) { LocalVideosView().id(look.key) }
+            // Only there while a source is open.
+            if shell.section == .ftp { ServersView().id(look.key) }
 
-                content
+            if shell.links { StreamView().zIndex(2) }
+            // Kept while it is closed, so a long list is where it was left.
+            DownloadsPage()
+                .id(look.key)
+                .modifier(Shown(isOn: shell.saved))
+                .zIndex(2.1)
+            if let tab = shell.library { LibraryPage(tab: tab).zIndex(2.2) }
+            if let request = shell.settings {
+                SettingsView(start: request.screen).id(request.id).zIndex(2.3)
             }
-            // The cast page: a layer in here rather than a cover over the
-            // app, so it sits above every screen and still above the banner
-            // inset below. As a cover it hid the shell's banner and had to
-            // borrow the one banner view for itself; now that view never moves.
-            if showCastControls {
+            if picker.controlsOpen {
                 CastSessionView()
-                    .environment(\.castPageClose, { showCastControls = false })
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        Color.clear.frame(height: AppChrome.bottomInset)
-                    }
+                    .environment(\.castPageClose, { picker.controlsOpen = false })
                     .transition(.move(edge: .bottom))
-                    .zIndex(2)
-            }
-            // Downloads: a page above everything, the cast page's own shape — it
-            // covers the header, slides up from the bottom and closes back to
-            // exactly the screen you were on. Not a sheet (it is rebuilt each
-            // time, so a long list lost its place, and the player cannot open
-            // over one) and not a section (it would be somewhere you have to
-            // switch away from and back). It stays composed and slides off the
-            // screen instead of leaving it, so scroll and search survive.
-            DownloadsPage(
-                onClose: { withAnimation(.easeOut(duration: 0.25)) { showDownloads = false } },
-                onOpenPage: { page in
-                    withAnimation(.easeOut(duration: 0.25)) { showDownloads = false }
-                    openInBrowser(page)
-                }
-            )
-            .background(PanuraTheme.background)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear.frame(height: AppChrome.bottomInset)
-            }
-            .offset(y: showDownloads ? 0 : UIScreen.main.bounds.height)
-            .opacity(showDownloads ? 1 : 0)
-            .allowsHitTesting(showDownloads)
-            .accessibilityHidden(!showDownloads)
-            .zIndex(2.2)
-            // Media Servers: the Downloads page's shape - over everything,
-            // slides up, closes back to the section underneath.
-            ServersView(onClose: { withAnimation(.easeOut(duration: 0.25)) { showServers = false } })
-                .environment(\.screenChrome, AppChrome.bar)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    Color.clear.frame(height: AppChrome.bottomInset)
-                }
-                .offset(y: showServers ? 0 : UIScreen.main.bounds.height)
-                .opacity(showServers ? 1 : 0)
-                .allowsHitTesting(showServers)
-                .accessibilityHidden(!showServers)
-                .zIndex(2.2)
-            // Direct Links: a page like the other sources, not a sheet.
-            if showStream {
-                StreamView(onClose: { withAnimation(.easeOut(duration: 0.25)) { showStream = false } })
-                    .environment(\.screenChrome, AppChrome.bar)
-                    .transition(.move(edge: .bottom))
-                    .zIndex(2.2)
-            }
-            if showClearData {
-                ClearDataDialog(isPresented: $showClearData)
-                    .zIndex(4)
-            }
-            // Above every screen, because the mark that opens it is in the
-            // header and the panel has to cover what it is about.
-            CastPanelOverlay()
-                .zIndex(3)
-        }
-        .animation(.easeOut(duration: 0.25), value: showCastControls)
-    }
-
-    /// The tone behind the header and the tab strip: the selected
-    /// destination's, violet while the browser is private.
-    private var deepChrome: Color {
-        if session.privateMode, selection == .home || selection == .web {
-            return ShellMetrics.privateGround
-        }
-        return AppChrome.bar
-    }
-
-    private var content: some View {
-        VStack(spacing: 0) {
-            destinations
-
-            // Only a television. Picture in Picture had a bar here too, and it
-            // was redundant every single time it appeared: `minimized` is set
-            // by exactly one thing, the PiP hand-off, so the bar could never be
-            // on screen without iOS already floating the video above it — with
-            // pause, close and restore on the window itself, closer to hand
-            // than a strip at the bottom. Casting is the opposite. Nothing on
-            // the phone shows it at all, which is what earns a permanent strip.
-            // The player's "Play in Background": sound with no picture anywhere,
-            // so nothing else on the phone says it is running or stops it.
-            if playback.inBackground {
-                backgroundBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if isCasting {
-                castBar
-                    // Replace what is on the TV, or line this up behind it —
-                    // asked on the bar, which is what the question is about. It
-                    // used to hang off the browser's own view, so dismissing the
-                    // found-video sheet was followed by a dialog growing out of
-                    // the middle of a web page that knows nothing of any
-                    // television.
-                    .confirmationDialog(
-                        "Something is already on the TV",
-                        isPresented: Binding(
-                            get: { castFlow.pendingQueue != nil },
-                            set: { if !$0 { castFlow.pendingQueue = nil } }
-                        ),
-                        titleVisibility: .visible
-                    ) {
-                        Button("Play this instead") {
-                            if let item = castFlow.pendingQueue {
-                                castFlow.replace(with: [item])
-                                showCastControls = true
-                            }
-                            castFlow.pendingQueue = nil
-                        }
-                        Button("Add to the queue") {
-                            if let item = castFlow.pendingQueue {
-                                castFlow.enqueue([item])
-                            }
-                            castFlow.pendingQueue = nil
-                        }
-                        Button("Cancel", role: .cancel) { castFlow.pendingQueue = nil }
-                    } message: {
-                        Text(castFlow.pendingQueue?.title ?? "")
-                    }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(3)
             }
         }
-        .background(PanuraTheme.background)
+        .animation(.easeOut(duration: 0.25), value: picker.controlsOpen)
     }
 
-    /// The bar for whichever TV has the video, or nil.
-    ///
-    /// Both cast paths end up here. They have nothing in common in the code —
-    /// one is the Google Cast SDK, the other Panura's own receiver over a
-    /// socket — but they are the same fact to a user: the video is on a
-    /// television, and this is what it is and how to stop it.
-    private var isCasting: Bool { panuraCast.isCasting || chromecast.isCasting }
-
-    /// Extra ground only when the bar is the bottom of the screen. With the
-    /// banner under it, the banner is the edge, and the extra ground was a gap
-    /// that sat the row off-centre in its own strip.
-    private var castBarInset: CGFloat { AdPolicy.allowsBanner ? 0 : AppChrome.bottomInset }
-
-    @ViewBuilder
-    private var backgroundBar: some View {
-        // The television's bar goes underneath when there is one, and is then
-        // the one that has to clear the bottom of the screen.
-        let inset = isCasting ? 0 : castBarInset
-        if let engine = playback.apple {
-            BackgroundPlayingBar(model: engine, bottomInset: inset)
-        } else if let engine = playback.vlc {
-            BackgroundPlayingBar(model: engine, bottomInset: inset)
-        }
-    }
-
-    /// Stop on the bar is as deliberate as Stop on the cast page, so it owes
-    /// the same exit ad. The page shows it on its way out; nothing is going
-    /// away here, so it is shown at once.
-    private func stopFromBar() {
-        CastFlow.shared.stopCasting()
-        if !showCastControls { AdManager.shared.flushQueued() }
-    }
-
-    @ViewBuilder
-    private var castBar: some View {
-        if panuraCast.isCasting {
-            NowPlayingBar(
-                icon: "tv.fill",
-                title: panuraCast.streamTitle,
-                where_: panuraCast.connectedTVName.isEmpty
-                    ? "Playing on TV" : "On \(panuraCast.connectedTVName)",
-                timeLeft: Self.timeLeft(
-                    positionMs: panuraCast.playback.positionMs,
-                    durationMs: panuraCast.playback.durationMs,
-                    isLive: panuraCast.playback.isLive
-                ),
-                isPlaying: panuraCast.playback.isPlaying,
-                // The remote, not the player: there is no local video to
-                // return to, and the cast screen is where the tracks and the
-                // scrubber are.
-                onTap: { showCastControls = true },
-                onPlayPause: {
-                    panuraCast.playback.isPlaying ? panuraCast.pause() : panuraCast.play()
-                },
-                // Stops the video and keeps the TV. This used to call
-                // PanuraCast's full teardown -- server, advertising and the
-                // link -- while the Chromecast branch beside it stopped only
-                // the media, so the same button meant two different things.
-                onStop: stopFromBar,
-                bottomInset: castBarInset
-            )
-        } else if chromecast.isCasting {
-            NowPlayingBar(
-                icon: "tv.fill",
-                title: chromecast.castingTitle ?? "",
-                where_: chromecast.connectedDeviceName.map { "On \($0)" } ?? "Playing on TV",
-                timeLeft: chromecast.remoteTimeLeft,
-                isPlaying: chromecast.isRemotePlaying,
-                onTap: { showCastControls = true },
-                onPlayPause: { chromecast.toggleRemotePlay() },
-                onStop: stopFromBar,
-                bottomInset: castBarInset
-            )
-        }
-    }
-
-    /// "12:04 left", or empty for a live stream or a receiver that has not
-    /// reported a duration yet.
-    private static func timeLeft(positionMs: Int64, durationMs: Int64, isLive: Bool) -> String {
-        guard !isLive, durationMs > 0, durationMs > positionMs else { return "" }
-        return PlayerClock.format(Double(durationMs - positionMs) / 1000) + " left"
-    }
-
-    /// Every tab in the strip, always composed. The outgoing one keeps the
-    /// higher `zIndex` until it has faded, or the incoming one shows through
-    /// it.
-    private var destinations: some View {
-        ZStack {
-            layer(.home) {
-                HomeView(
-                    onOpenBrowser: openInBrowser,
-                    onOpenSection: select,
-                    onSettings: {
-                        settingsDeepLink = nil
-                        showSettings = true
-                    },
-                    onAbout: {
-                        settingsDeepLink = .about
-                        showSettings = true
-                    },
-                    onHelp: { showFAQ = true },
-                    onReport: { showReport = true }
-                )
-            }
-            layer(.web) {
-                BrowserView(
-                    pendingAddress: $pendingAddress,
-                    onGoHome: { select(.home) },
-                    onOpenSettings: { screen in
-                        settingsDeepLink = screen
-                        showSettings = true
-                    }
-                )
-            }
-            layer(.videos) { LocalVideosView() }
-            // Only the ones that are actually in the strip. A destination
-            // nobody has added is not composed at all, which is the difference
-            // between an opt-in tab and a hidden one.
-            ForEach(tabSet.added, id: \.self) { destination in
-                layer(destination) { added(destination) }
-            }
-        }
-    }
-
-    /// A tab somebody added from the `+`.
-    ///
-    /// Nothing is offered today — `TabSet.addable` is empty and the strip
-    /// drops the `+` accordingly — so this never runs. It stays because the
-    /// next thing that deserves a seat but not everybody's seat goes through
-    /// here, and because `TabSet` still filters stored tabs against the pool,
-    /// which is what stops an old one reappearing.
-    @ViewBuilder
-    private func added(_ destination: AppDestination) -> some View {
-        EmptyView()
-    }
-
-    @ViewBuilder
     private func layer<Content: View>(
-        _ destination: AppDestination,
-        @ViewBuilder content: () -> Content
+        _ section: AppDestination, @ViewBuilder content: () -> Content
     ) -> some View {
-        let active = selection == destination
         content()
-            // The bottom bar used to hold this strip for everyone. The browser
-            // is the exception: it owns its own bottom edge, because the
-            // found-video bar lives there and pads itself.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if destination != .web {
-                    Color.clear.frame(height: AppChrome.bottomInset)
+            .environment(\.destinationIsActive, shell.section == section)
+            .modifier(Shown(isOn: shell.section == section))
+    }
+}
+
+/// There or not, without being taken apart: a hidden page takes no taps and is
+/// not read out.
+private struct Shown: ViewModifier {
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isOn ? 1 : 0)
+            .allowsHitTesting(isOn)
+            .accessibilityHidden(!isOn)
+            .zIndex(isOn ? 1 : 0)
+    }
+}
+
+/// What opens over the whole app.
+private struct ShellPresenters: ViewModifier {
+    @ObservedObject private var shell = Shell.shared
+    @ObservedObject private var playback = PlaybackSession.shared
+    @ObservedObject private var flow = CastFlow.shared
+    @ObservedObject private var picker = CastPicker.shared
+
+    func body(content: Content) -> some View {
+        content
+            // The app's one player. The ad it queues on its way out is shown
+            // once this is gone: one presenter cannot hold two things.
+            .fullScreenCover(item: $playback.presented, onDismiss: { AdManager.shared.flushQueued() }) {
+                PlayerScreen(item: $0.item, playlist: $0.playlist)
+            }
+            .floatingPanel(isPresented: $shell.report) { ReportPanel(source: "menu") }
+            .floatingPanel(isPresented: $shell.clearData) { ClearDataPanel() }
+            .floatingPanel(isPresented: $picker.isShowing) { CastPanel() }
+            .floatingPanel(isPresented: Binding(
+                get: { flow.pendingQueue != nil },
+                set: { if !$0 { flow.pendingQueue = nil } }
+            )) { BusyTVPanel() }
+    }
+}
+
+/// Something is on the TV and another video wants it.
+private struct BusyTVPanel: View {
+    @Environment(\.closePanel) private var close
+    /// Kept: closing the panel clears it.
+    @State private var item = CastFlow.shared.pendingQueue
+
+    var body: some View {
+        FloatingPanel(title: "Something is already on the TV", note: item?.title) {
+            PanelAction(text: "Play this instead", icon: "play") {
+                close {
+                    guard let item else { return }
+                    CastFlow.shared.replace(with: [item])
+                    CastPicker.shared.controlsOpen = true
                 }
             }
-            .environment(\.destinationIsActive, active)
-            // So a screen can colour its own bar to match the tab it belongs
-            // to, without having to know which destination it is.
-            .environment(
-                \.screenChrome,
-                destination == .web ? destination.chrome(privateBrowsing: session.privateMode) : AppChrome.bar
-            )
-            .opacity(active ? 1 : 0)
-            // A hidden layer must not eat taps meant for the visible one, and an
-            // invisible screen should not be reachable by VoiceOver either.
-            .allowsHitTesting(active)
-            .accessibilityHidden(!active)
-            .zIndex(active ? 1 : 0)
-    }
-
-    /// Opens an address in the browser half of the Browser tab, from wherever
-    /// asked — Home's pill, Watch Later, a resume card.
-    private func openInBrowser(_ address: String) {
-        pendingAddress = address
-        withAnimation(.easeInOut(duration: 0.22)) { selection = .web }
-    }
-
-    private func select(_ destination: AppDestination) {
-        session.showBar()
-        // A section picked from anywhere closes the Downloads page over it.
-        if showDownloads { withAnimation(.easeInOut(duration: 0.2)) { showDownloads = false } }
-        if showStream, destination != .stream {
-            withAnimation(.easeInOut(duration: 0.2)) { showStream = false }
+            PanelAction(text: "Add to the queue", icon: "text.append") {
+                close { if let item { CastFlow.shared.enqueue([item]) } }
+            }
         }
-        if showServers, destination != .ftp {
-            withAnimation(.easeInOut(duration: 0.2)) { showServers = false }
-        }
-        switch destination {
-        case .ftp:
-            withAnimation(.easeOut(duration: 0.25)) { showServers = true }
-            return
-        // These open over whatever you were doing and hand it back when they
-        // close, rather than replacing it.
-        case .settings:
-            showSettings = true
-            return
-        case .watchLater:
-            library = .later
-            return
-        case .stream:
-            withAnimation(.easeOut(duration: 0.25)) { showStream = true }
-            return
-        default:
-            break
-        }
-        // An opt-in tab reached from anywhere else — Home's Explore card,
-        // say — joins the strip on the way. Going somewhere that then has no
-        // tab to come back to is the kind of half-arrival that makes a strip
-        // look unreliable.
-        if TabSet.addable.contains(destination), !tabSet.tabs.contains(destination) {
-            tabSet.add(destination)
-        }
-        withAnimation(.easeInOut(duration: 0.22)) {
-            selection = destination
-        }
-    }
-
-
-    /// The TV in use, for the bar and the dialog that names it.
-    private var castDeviceName: String? {
-        if panuraCast.isTVConnected, !panuraCast.connectedTVName.isEmpty {
-            return panuraCast.connectedTVName
-        }
-        return chromecast.connectedDeviceName
     }
 }
 
 #if DEBUG
 /// Opens the player over the clip bundled into a screenshot build.
 ///
-/// From the root rather than through the Videos tab, because reaching it that
-/// way needs the photo library — and pre-granting Photos to the simulator with
-/// `simctl privacy grant` is what hung three capture runs in a row.
+/// Not through the videos page: reaching it that way needs the photo library,
+/// and granting Photos to the simulator hung three capture runs in a row.
 private struct ScreenshotPlayerPresenter: ViewModifier {
     func body(content: Content) -> some View {
-        content
-            // Through the session, like every other way of starting a video:
-            // two fullScreenCovers on one view means only one of them ever
-            // presents, and the session owns that one.
-            .task {
-                guard ScreenshotMode.wantsPlayer, let item = ScreenshotMode.demoItem else { return }
-                PlaybackSession.shared.play(item, playlist: ScreenshotMode.demoPlaylist)
-            }
+        content.task {
+            guard ScreenshotMode.isActive else { return }
+            if let place = ScreenshotMode.place { Shell.shared.open(place) }
+            await ScreenshotMode.openOverlay()
+            guard ScreenshotMode.wantsPlayer, let item = ScreenshotMode.demoItem else { return }
+            PlaybackSession.shared.play(item, playlist: ScreenshotMode.demoPlaylist)
+        }
     }
 }
 #endif
 
 private extension View {
-    /// Itself in release builds. Written as a modifier rather than an `#if`
-    /// inside the body's modifier chain, which is legal only on new enough
-    /// compilers and not worth finding out about on a 16-minute CI cycle.
+    /// Itself in release builds.
     @ViewBuilder
     func screenshotPlayer() -> some View {
         #if DEBUG

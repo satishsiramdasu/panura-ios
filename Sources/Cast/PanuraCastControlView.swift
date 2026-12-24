@@ -16,14 +16,7 @@ import SwiftUI
 struct PanuraCastControlView: View {
     @ObservedObject private var cast = PanuraCastManager.shared
     @ObservedObject private var flow = CastFlow.shared
-    @Environment(\.dismiss) private var systemDismiss
-    @Environment(\.castPageClose) private var pageClose
-
-    /// Closes the cast page. It is a layer in the shell rather than a
-    /// presentation, so the system's dismiss has nothing to act on there.
-    private func dismiss() {
-        if let pageClose { pageClose() } else { systemDismiss() }
-    }
+    @Environment(\.castPageClose) private var close
 
     /// Position being dragged. While non-nil the slider shows this instead of the
     /// TV's reported position, so incoming status updates don't fight the thumb.
@@ -38,7 +31,7 @@ struct PanuraCastControlView: View {
             CastControlBar(
                 device: cast.connectedTVName.isEmpty ? "TV" : cast.connectedTVName,
                 note: modeNote,
-                onDone: { dismiss() }
+                onDone: close
             )
 
             ScrollView {
@@ -70,13 +63,12 @@ struct PanuraCastControlView: View {
 
             CastStopButton(title: "Stop casting") {
                 cast.stopStream()
-                dismiss()
+                close()
             }
             .padding(.horizontal, 22)
             .padding(.top, 10)
             .padding(.bottom, 8)
         }
-        .background(PanuraTheme.background)
     }
 
     /// Worth surfacing: in proxy mode the phone is serving every byte and must
@@ -106,7 +98,7 @@ struct PanuraCastControlView: View {
         }
         .foregroundStyle(PanuraTheme.accent)
         .padding(12)
-        .background(PanuraTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+        .accentGlass(GlassShape.card)
     }
 
     // MARK: scrubber
@@ -149,7 +141,7 @@ struct PanuraCastControlView: View {
     /// seconds, so the row reads outwards from the middle: the further from
     /// play, the bigger the jump.
     private var transport: some View {
-        HStack(spacing: 14) {
+        GlassRow(spacing: 12) {
             CastGlyphButton(
                 system: "gobackward.60", size: 21, diameter: 44, label: "Back one minute"
             ) { cast.seek(byMs: -60_000) }
@@ -158,15 +150,7 @@ struct PanuraCastControlView: View {
                 system: "gobackward.10", label: "Back ten seconds"
             ) { cast.seek(byMs: -10_000) }
 
-            Button { cast.playPause() } label: {
-                Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 30, weight: .bold))
-                    .foregroundStyle(PanuraTheme.onAccent)
-                    .frame(width: 74, height: 74)
-                    .background(Circle().fill(PanuraTheme.accent))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
+            CastPlayButton(playing: playback.isPlaying) { cast.playPause() }
 
             CastGlyphButton(
                 system: "goforward.10", label: "Forward ten seconds"
@@ -206,10 +190,7 @@ struct PanuraCastControlView: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: PanuraCastControlView.pillHeight)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(PanuraTheme.surfaceVariant)
-        )
+        .buttonGlass(GlassShape.card)
     }
 
     private func volumeStep(_ glyph: String, to value: Float, label: String) -> some View {
@@ -315,10 +296,7 @@ struct PanuraCastControlView: View {
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity)
         .frame(height: PanuraCastControlView.pillHeight)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(PanuraTheme.surfaceVariant)
-        )
+        .buttonGlass(GlassShape.card)
     }
 
     /// One height for every control on that row, so three different things
@@ -356,7 +334,7 @@ struct CastControlBar: View {
         HStack {
             // Balances Close, so the title sits in the middle of the bar rather
             // than in the middle of what is left of it.
-            Color.clear.frame(width: 38, height: 38)
+            Color.clear.frame(width: 44, height: 38)
             Spacer(minLength: 6)
             HStack(spacing: 5) {
                 Text("Playing on")
@@ -377,7 +355,9 @@ struct CastControlBar: View {
             }
             .lineLimit(1)
             Spacer(minLength: 6)
-            SheetCloseButton(.standalone, action: onDone)
+            Button(action: onDone) { HeaderGlyph(icon: "xmark") }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
         }
         .padding(.horizontal, 18)
         .padding(.top, 10)
@@ -419,9 +399,9 @@ struct CastHero: View {
                     .padding(.horizontal, 16)
                 } else {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .fill(PanuraTheme.surfaceVariant)
+                        Color.clear
                             .frame(width: 128, height: 128)
+                            .glass(GlassShape.round(26))
                         Image(systemName: "tv.fill")
                             .font(.system(size: 52))
                             .foregroundStyle(PanuraTheme.accent)
@@ -462,6 +442,7 @@ struct CastGlyphButton: View {
                 .font(.system(size: size, weight: .medium))
                 .foregroundStyle(size < 24 ? PanuraTheme.onSurfaceVariant : .primary)
                 .frame(width: diameter, height: diameter)
+                .buttonGlass(Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -481,6 +462,8 @@ struct CastGlyphButton: View {
 /// rows stop responding to an ordinary tap, and tapping one to play it now is
 /// the commonest correction by a distance.
 struct CastQueueInline: View {
+    /// On a page of its own it takes the room there is.
+    var fills = false
     @ObservedObject private var flow = CastFlow.shared
     @State private var reordering = false
 
@@ -557,33 +540,46 @@ struct CastQueueInline: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.editMode, .constant(reordering ? .active : .inactive))
-        .frame(height: height)
+        .frame(maxHeight: fills ? .infinity : height)
     }
 }
 
-/// Stop, at the foot of the screen, red and the width of it.
-///
-/// It was a `destructive` row in a table — red text on the same grey as
-/// everything else, in a list where every other row did something small and
-/// reversible. Ending what is on the television is the one irreversible thing
-/// this screen does, and it is what people come back to the screen for, so it
-/// is the one control that never scrolls away.
+/// Stop, at the foot of the screen and the width of it: ending what is on the
+/// television is what people come back here for, so it never scrolls away.
 struct CastStopButton: View {
     let title: String
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color(hex: 0xC0392B))
-                )
+            HStack(spacing: 8) {
+                Image(systemName: "stop.fill").font(.system(size: 15))
+                Text(title).font(.subheadline.weight(.semibold))
+            }
+            .foregroundStyle(PanuraTheme.error)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .buttonGlass(GlassShape.card)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// The one big button of a remote.
+struct CastPlayButton: View {
+    let playing: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: playing ? "pause.fill" : "play.fill")
+                .font(.system(size: 28, weight: .bold))
+                .foregroundStyle(PanuraTheme.onAccent)
+                .frame(width: 72, height: 72)
+                .background(PanuraTheme.accent, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(playing ? "Pause" : "Play")
     }
 }

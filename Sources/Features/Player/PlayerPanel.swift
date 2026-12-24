@@ -227,7 +227,7 @@ struct PanelRadio: View {
 }
 
 /// A row that does something: opens a file, opens a list.
-struct PanelAction: View {
+struct PlayerPanelAction: View {
     let title: String
     var note: String?
     var trailing: String?

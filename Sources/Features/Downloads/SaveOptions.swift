@@ -95,87 +95,56 @@ struct SaveOptions: Identifiable {
     }
 }
 
-/// The sheet itself. Hands back the indexes the user picked; a subtitle index
-/// of nil is "None".
-struct SaveOfflineSheet: View {
+/// Which quality, language and subtitles to keep. Hands back their indexes; a
+/// subtitle index of nil is "None".
+struct SaveOfflinePanel: View {
+    @Environment(\.closePanel) private var close
     let options: SaveOptions
     let onConfirm: (_ title: String, _ variant: Int, _ audio: Int?, _ subtitle: Int?) -> Void
-    let onCancel: () -> Void
 
     @State private var title: String
     @State private var variant = 0
     @State private var audio = 0
     @State private var subtitle: Int?
 
-    init(
-        options: SaveOptions,
-        onConfirm: @escaping (String, Int, Int?, Int?) -> Void,
-        onCancel: @escaping () -> Void
-    ) {
+    init(options: SaveOptions, onConfirm: @escaping (String, Int, Int?, Int?) -> Void) {
         self.options = options
         self.onConfirm = onConfirm
-        self.onCancel = onCancel
         _title = State(initialValue: options.title)
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Save Offline").font(.title3.weight(.semibold))
-
-                TextField("Title", text: $title)
-                    .padding(.horizontal, 12)
-                    .frame(height: 44)
-                    .background(PanuraTheme.surfaceContainerHighest, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                section("Quality") {
-                    ForEach(options.variants.indices, id: \.self) { i in
-                        let v = options.variants[i]
-                        let size = options.sizeLabel(v)
-                        let name = v.resolution.isEmpty ? "\(Int(v.bps / 1000)) kbps" : v.resolution
-                        pill(size.map { "\(name) (\($0))" } ?? name, selected: variant == i) { variant = i }
-                    }
+        FloatingPanel(title: "Save for offline") {
+            PanelField(label: "Name", text: $title, prompt: options.title)
+            section("Quality") {
+                ForEach(options.variants.indices, id: \.self) { i in
+                    let v = options.variants[i]
+                    let name = v.resolution.isEmpty ? "\(Int(v.bps / 1000)) kbps" : v.resolution
+                    GlassChip(
+                        label: options.sizeLabel(v).map { "\(name) (\($0))" } ?? name, selected: variant == i
+                    ) { variant = i }
                 }
-                if !options.audio.isEmpty {
-                    section("Audio") {
-                        ForEach(options.audio.indices, id: \.self) { i in
-                            pill(options.audio[i].label, selected: audio == i) { audio = i }
-                        }
-                    }
-                }
-                if !options.subtitles.isEmpty {
-                    section("Subtitles") {
-                        pill("None", selected: subtitle == nil) { subtitle = nil }
-                        ForEach(options.subtitles.indices, id: \.self) { i in
-                            pill(options.subtitles[i].label, selected: subtitle == i) { subtitle = i }
-                        }
-                    }
-                }
-
-                HStack(spacing: 12) {
-                    Spacer()
-                    Button("Cancel", action: onCancel)
-                        .foregroundStyle(PanuraTheme.accent)
-                    Button {
-                        onConfirm(title, variant, options.audio.isEmpty ? nil : audio, subtitle)
-                    } label: {
-                        Text("Save")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(PanuraTheme.onAccent)
-                            .padding(.horizontal, 22)
-                            .padding(.vertical, 10)
-                            .background(PanuraTheme.accent, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.top, 6)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 24)
-            .padding(.bottom, 16)
+            if !options.audio.isEmpty {
+                section("Audio") {
+                    ForEach(options.audio.indices, id: \.self) { i in
+                        GlassChip(label: options.audio[i].label, selected: audio == i) { audio = i }
+                    }
+                }
+            }
+            if !options.subtitles.isEmpty {
+                section("Subtitles") {
+                    GlassChip(label: "None", selected: subtitle == nil) { subtitle = nil }
+                    ForEach(options.subtitles.indices, id: \.self) { i in
+                        GlassChip(label: options.subtitles[i].label, selected: subtitle == i) { subtitle = i }
+                    }
+                }
+            }
+            PanelButton(text: "Save", icon: "arrow.down.to.line") {
+                close { onConfirm(title, variant, options.audio.isEmpty ? nil : audio, subtitle) }
+            }
+            .padding(.top, 6)
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
     }
 
     private func section<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {
@@ -183,51 +152,10 @@ struct SaveOfflineSheet: View {
             Text(label)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(PanuraTheme.onSurfaceVariant)
-            PillFlow(spacing: 8) { content() }
+                .padding(.leading, 4)
+            FlowLayout(spacing: 8) { content() }
         }
-    }
-
-    private func pill(_ label: String, selected: Bool, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(.footnote)
-                .foregroundStyle(selected ? PanuraTheme.onAccent : PanuraTheme.onSurfaceVariant)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(
-                    selected ? PanuraTheme.accent : PanuraTheme.surfaceContainerHighest,
-                    in: Capsule()
-                )
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// Pills that wrap onto further lines, as Compose's `FlowRow` does.
-struct PillFlow: Layout {
-    var spacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, used: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width { x = 0; y += rowHeight + spacing; rowHeight = 0 }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-            used = max(used, x - spacing)
-        }
-        return CGSize(width: used, height: y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX { x = bounds.minX; y += rowHeight + spacing; rowHeight = 0 }
-            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 4)
     }
 }

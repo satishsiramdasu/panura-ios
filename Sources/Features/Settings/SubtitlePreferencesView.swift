@@ -50,110 +50,64 @@ struct SubtitlePreferencesView: View {
     ]
 
     var body: some View {
-        List {
-            Section {
-                Picker(selection: $preferredLanguage) {
-                    Text("None").tag("")
-                    ForEach(Self.languages, id: \.self) { Text($0).tag($0) }
-                } label: {
-                    PreferenceLabel(
-                        title: "Preferred language",
-                        description: "Auto-selects a matching track on every video",
-                        icon: "globe"
-                    )
-                }
-            } header: {
-                Text("Track")
-            }
-
-            Section("Text") {
-                Picker(selection: $size) {
-                    Text("Small").tag(16)
-                    Text("Medium").tag(24)
-                    Text("Large").tag(34)
-                    Text("Extra large").tag(44)
-                } label: {
-                    PreferenceLabel(title: "Size", description: "", icon: "textformat.size")
-                }
-                Picker(selection: $font) {
-                    ForEach(Self.fonts, id: \.1) { Text($0.0).tag($0.1) }
-                } label: {
-                    PreferenceLabel(title: "Font", description: "", icon: "textformat")
-                }
-                Picker(selection: $color) {
-                    Text("White").tag(0xFFFFFF)
-                    Text("Yellow").tag(0xFFFF00)
-                    Text("Cyan").tag(0x00FFFF)
-                    Text("Grey").tag(0xBBBBBB)
-                } label: {
-                    PreferenceLabel(title: "Colour", description: "", icon: "paintpalette")
-                }
-                PreferenceToggle(
-                    title: "Bold",
-                    description: "Heavier strokes, easier over busy footage",
-                    icon: "bold",
-                    isOn: $bold
+        SettingsList {
+            SettingsSection {
+                SettingsMenuRow(
+                    icon: "globe", title: "Preferred language",
+                    note: "Picks a matching track on every video", first: true,
+                    choices: [("None", "")] + Self.languages.map { ($0, $0) }, selection: $preferredLanguage
                 )
-                Stepper(value: $position, in: SubtitlePosition.range, step: SubtitlePosition.step) {
-                    PreferenceLabel(
-                        title: "Position",
-                        description: "\(position)% up from the bottom",
-                        icon: "arrow.up.and.down"
-                    )
+            }
+            SettingsSection(title: "Text") {
+                SettingsMenuRow(
+                    icon: "textformat.size", title: "Size", first: true,
+                    choices: [("Small", 16), ("Medium", 24), ("Large", 34), ("Extra large", 44)],
+                    selection: $size
+                )
+                SettingsMenuRow(icon: "textformat", title: "Font", choices: Self.fonts, selection: $font)
+                SettingsMenuRow(
+                    icon: "paintpalette", title: "Colour",
+                    choices: [("White", 0xFFFFFF), ("Yellow", 0xFFFF00), ("Cyan", 0x00FFFF), ("Grey", 0xBBBBBB)],
+                    selection: $color
+                )
+                GlassSwitchRow(
+                    icon: "bold", title: "Bold", note: "Heavier strokes, easier over busy footage", isOn: $bold
+                )
+                GlassGroupRow(
+                    icon: "arrow.up.and.down", title: "Position", note: "\(position)% up from the bottom"
+                ) {
+                    Stepper("Position", value: $position, in: SubtitlePosition.range, step: SubtitlePosition.step)
+                        .labelsHidden()
                 }
             }
-
-            Section {
-                Picker(selection: $outline) {
-                    Text("None").tag(0)
-                    Text("Thin").tag(2)
-                    Text("Medium").tag(4)
-                    Text("Thick").tag(8)
-                } label: {
-                    PreferenceLabel(
-                        title: "Outline",
-                        description: "Dark edge around each glyph",
-                        icon: "circle.dashed"
-                    )
-                }
-                PreferenceToggle(
-                    title: "Background",
-                    description: "Solid box behind the text",
-                    icon: "rectangle.fill",
+            SettingsSection(
+                title: "Legibility",
+                footer: "An outline keeps white text readable over bright frames; a background does it more forcefully, at the cost of covering more of the picture."
+            ) {
+                SettingsMenuRow(
+                    icon: "circle.dashed", title: "Outline", note: "Dark edge around each letter", first: true,
+                    choices: [("None", 0), ("Thin", 2), ("Medium", 4), ("Thick", 8)], selection: $outline
+                )
+                GlassSwitchRow(
+                    icon: "rectangle.fill", title: "Background", note: "Solid box behind the text",
                     isOn: $background
                 )
-            } header: {
-                Text("Legibility")
-            } footer: {
-                Text("An outline keeps white text readable over bright frames; a background does it more forcefully, at the cost of covering more of the picture.")
             }
-
-            Section {
-                Picker(selection: $encoding) {
-                    ForEach(Self.encodings, id: \.1) { Text($0.0).tag($0.1) }
-                } label: {
-                    PreferenceLabel(
-                        title: "Text encoding",
-                        description: "For subtitle files that arrive as gibberish",
-                        icon: "character.textbox"
-                    )
-                }
-                PreferenceToggle(
-                    title: "Use embedded styles",
-                    description: "Honour the fonts, colours and positions a subtitle file carries",
-                    icon: "wand.and.stars",
-                    isOn: $embeddedStyles
+            SettingsSection(
+                title: "Files",
+                footer: "Turn embedded styles off to force every line into the look set above, for a file whose own styling is unreadable."
+            ) {
+                SettingsMenuRow(
+                    icon: "character.textbox", title: "Text encoding",
+                    note: "For subtitle files that arrive as gibberish", first: true,
+                    choices: Self.encodings, selection: $encoding
                 )
-            } header: {
-                Text("Files")
-            } footer: {
-                Text("Turn embedded styles off to force every line into the look set above — useful when a file's own styling is unreadable.")
+                GlassSwitchRow(
+                    icon: "wand.and.stars", title: "Use embedded styles",
+                    note: "Honour the fonts, colours and positions a subtitle file carries", isOn: $embeddedStyles
+                )
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(PanuraTheme.background)
-        .navigationTitle("Subtitles")
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// Same list the player's own picker offers.

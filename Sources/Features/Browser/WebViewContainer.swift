@@ -215,7 +215,7 @@ struct WebViewContainer: UIViewRepresentable {
         // default back, so the *off* state could never restore what it removed.
         webView.allowsLinkPreview = false
         // The web view already sits inside the safe area - it is a child of a
-        // VStack in BrowserView, under the header and above the found bar - so
+        // VStack in BrowserView, under the status bar and above the app's own - so
         // the scroll view adjusting for the safe area a second time insets the
         // page by the home indicator all over again. The page then measures a
         // viewport shorter than the window it is in, and a player sized from
@@ -233,9 +233,6 @@ struct WebViewContainer: UIViewRepresentable {
             for: .valueChanged
         )
         webView.scrollView.refreshControl = refresh
-        webView.scrollView.panGestureRecognizer.addTarget(
-            context.coordinator, action: #selector(Coordinator.panChanged(_:))
-        )
         context.coordinator.observe(webView)
         // The page that was open, not the start page.
         //
@@ -343,42 +340,8 @@ struct WebViewContainer: UIViewRepresentable {
                 webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
                     Task { @MainActor in self?.documentChanged(wv.url) }
                 },
-                // Scrolling down hides the app's bottom bar; scrolling up brings
-                // it back, as on Android. Observed rather than taken from the
-                // scroll view's delegate, which belongs to WKWebView — it
-                // implements real behaviour through it, and replacing it costs
-                // that.
-                webView.scrollView.observe(\.contentOffset, options: [.new]) { [weak self] sv, _ in
-                    Task { @MainActor in self?.scrolled(sv) }
-                },
             ]
 
-        }
-
-        @MainActor
-        private func scrolled(_ scrollView: UIScrollView) {
-            let y = scrollView.contentOffset.y
-            // Rubber-banding at either end is not a scroll in that direction;
-            // reading it as one hides the bar on a bounce.
-            let bottom = scrollView.contentSize.height - scrollView.bounds.height
-            // The top is a state rather than a direction, and it is what brings
-            // the whole shell back - so it is reported even though arriving
-            // there is not a scroll upward.
-            if y <= 0 {
-                BrowserSession.shared.showBar()
-                ShellChrome.shared.scrolled(by: 0, atTop: true, from: .web)
-                lastScrollY = y
-                return
-            }
-            guard y < bottom else { return }
-            let delta = y - lastScrollY
-            let screens = scrollView.bounds.height > 0
-                ? y / scrollView.bounds.height : 0
-            BrowserSession.shared.scrolled(by: delta)
-            ShellChrome.shared.scrolled(
-                by: delta, atTop: false, screens: screens, from: .web
-            )
-            lastScrollY = y
         }
 
         /// Last document we counted as "a page": host + path only.
@@ -408,8 +371,6 @@ struct WebViewContainer: UIViewRepresentable {
             rereadPoster(url)
             model.clearFindings()
             embeds.reset()
-            lastScrollY = 0
-            BrowserSession.shared.showBar()
         }
 
         /// A route change that keeps the document never re-runs the user script, and
@@ -443,33 +404,9 @@ struct WebViewContainer: UIViewRepresentable {
 
             model.clearFindings()
             embeds.reset()
-            // A new page starts at the top with the bar up: carrying the old
-            // page's scroll offset over would read the jump back to zero as a
-            // downward scroll and hide the bar on arrival.
-            lastScrollY = 0
-            BrowserSession.shared.showBar()
         }
 
-        /// Where the page was when we last looked, so a scroll can be given a
-        /// direction.
-        private var lastScrollY: CGFloat = 0
-
-        /// Whether the header was away when the current drag began.
-        ///
-        /// A pull at the top brings a hidden header back before it can refresh
-        /// (Android 545138f): the first downward pull while the header is hidden
-        /// shows it and spends the rest of that gesture, however long it runs.
-        /// Only a pull made with the header already showing reloads the page.
-        private var dragBeganWithHeaderHidden = false
-
-        @MainActor @objc func panChanged(_ pan: UIPanGestureRecognizer) {
-            if pan.state == .began { dragBeganWithHeaderHidden = !ShellChrome.shared.visible }
-        }
-
-        @objc func handleRefresh(_ sender: UIRefreshControl) {
-            if dragBeganWithHeaderHidden { sender.endRefreshing(); return }
-            webView?.reload()
-        }
+        @objc func handleRefresh(_ sender: UIRefreshControl) { webView?.reload() }
 
         // A page tried to open a new window (target=_blank / window.open) — the
         // usual pop-under ad vector. Load real navigations in the same tab and

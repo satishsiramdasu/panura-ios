@@ -1,16 +1,13 @@
 import SwiftUI
 import WebKit
 
-/// Port of Android's `BrowserPreferencesScreen`, section for section: Privacy,
-/// Display, Clear Data.
 struct BrowserPreferencesView: View {
     /// Read by WebViewContainer at web-view creation.
     @AppStorage("ad_block") private var adBlock = true
-    // Moved here with the Detection screen they used to live on.
     @AppStorage("auto_play_click") private var autoPlayClick = true
     @AppStorage("block_page_fullscreen") private var blockPageFullscreen = true
-    /// The default for sites with no opinion of their own. The browser's site
-    /// panel overrides it per site — see `SiteSettings`.
+    /// The default for sites with no opinion of their own. The page
+    /// options override it per site — see `SiteSettings`.
     @AppStorage("detection_enabled") private var detection = true
     /// The UA the browser starts on. The in-page menu still flips one session.
     @AppStorage("desktop_mode_default") private var desktopByDefault = false
@@ -25,9 +22,9 @@ struct BrowserPreferencesView: View {
 
         var title: String {
             switch self {
-            case .cache: return "Clear Cache?"
-            case .cookies: return "Clear Cookies?"
-            case .history: return "Clear History?"
+            case .cache: return "Clear cache?"
+            case .cookies: return "Clear cookies?"
+            case .history: return "Clear history?"
             }
         }
 
@@ -41,116 +38,72 @@ struct BrowserPreferencesView: View {
     }
 
     var body: some View {
-        List {
-            Section("Privacy") {
-                PreferenceToggle(
-                    title: "Hide distractions",
-                    description: "Hide ads, pop-ups and trackers on every site",
-                    icon: "shield.lefthalf.filled",
-                    isOn: $adBlock
+        SettingsList {
+            SettingsSection(title: "Privacy") {
+                GlassSwitchRow(
+                    icon: "shield.lefthalf.filled", title: "Hide distractions",
+                    note: "Hide ads, pop-ups and trackers on every site", first: true, isOn: $adBlock
                 )
-                PreferenceToggle(
-                    title: "Private browsing",
-                    description: "Nothing is written to history, cookies live only while the session does",
-                    icon: "eyeglasses",
-                    isOn: Binding(
-                        get: { session.privateMode },
-                        set: { session.setPrivateMode($0) }
-                    )
+                GlassSwitchRow(
+                    icon: "eyeglasses", title: "Private browsing",
+                    note: "Nothing is written to history, cookies live only while the session does",
+                    isOn: Binding(get: { session.privateMode }, set: { session.setPrivateMode($0) })
                 )
             }
-
-            Section {
-                PreferenceToggle(
-                    title: "Desktop mode",
-                    description: "Request the desktop version of websites by default",
-                    icon: "desktopcomputer",
+            SettingsSection(
+                title: "Display",
+                footer: "Takes effect on the next page you open. The page options set it for one site at a time."
+            ) {
+                GlassSwitchRow(
+                    icon: "desktopcomputer", title: "Desktop mode",
+                    note: "Request the desktop version of websites by default", first: true,
                     isOn: $desktopByDefault
                 )
-            } header: {
-                Text("Display")
-            } footer: {
-                Text("Takes effect on the next page you open. The browser menu still switches one page at a time.")
             }
-
-            // Detection sits after Display because it is the deepest of these
-            // settings, not the first thing anyone came for — and everything
-            // under the switch is meaningless while the switch is off, so it
-            // is not shown. This used to be a screen of its own on the
-            // Settings root, which put the app's most specialised options at
-            // the same level as "Playback".
-            Section {
-                PreferenceToggle(
-                    title: "Find videos",
-                    description: "Watch pages for playable streams. Off, the browser is only a browser",
-                    icon: "sparkle.magnifyingglass",
-                    isOn: $detection
+            SettingsSection(
+                title: "Finding videos",
+                footer: "The page options set Find videos, and what is hidden, for one site at a time."
+            ) {
+                GlassSwitchRow(
+                    icon: "sparkle.magnifyingglass", title: "Find videos",
+                    note: "Watch pages for playable streams. Off, the browser is only a browser",
+                    first: true, isOn: $detection
                 )
-
+                // Meaningless while the one above is off.
                 if detection {
-                    PreferenceToggle(
-                        title: "Press play automatically",
-                        description: "Some sites request nothing until their play button is pressed; Panura presses it for them",
-                        icon: "play.square",
+                    GlassSwitchRow(
+                        icon: "play.square", title: "Press play automatically",
+                        note: "Some sites request nothing until their play button is pressed; Panura presses it for them",
                         isOn: $autoPlayClick
                     )
-                    PreferenceToggle(
-                        title: "Keep page videos inline",
-                        description: "Pressing play keeps the video in the page; full screen only opens when you tap it. Reopen the Browser tab to apply",
-                        icon: "rectangle.inset.filled",
+                    GlassSwitchRow(
+                        icon: "rectangle.inset.filled", title: "Keep page videos inline",
+                        note: "Pressing play keeps the video in the page; full screen only opens when you tap it. Applies to the next page you open",
                         isOn: $blockPageFullscreen
                     )
                 }
-            } header: {
-                Text("Behaviour")
-            } footer: {
-                Text("The Panura mark in the address bar sets this, and what is hidden, for one site at a time.")
             }
-
-            Section {
-                PreferenceButton(
-                    title: "Clear Cache",
-                    description: done == .cache ? "Cache cleared" : "Delete cached images and files",
-                    icon: done == .cache ? "checkmark" : "trash"
-                ) { confirming = .cache }
-
-                PreferenceButton(
-                    title: "Clear Cookies",
-                    description: done == .cookies
-                        ? "Cookies cleared"
-                        : "Delete all site cookies and login sessions",
-                    icon: done == .cookies ? "checkmark" : "trash"
-                ) { confirming = .cookies }
-
-                PreferenceButton(
-                    title: "Clear Browsing History",
-                    description: done == .history
-                        ? "History cleared"
-                        : "Delete your visited pages history",
-                    icon: done == .history ? "checkmark" : "trash"
-                ) { confirming = .history }
-            } header: {
-                Text("Clear Data")
-            } footer: {
-                Text("Bookmarks and Continue Watching are never touched by these.")
+            SettingsSection(
+                title: "Clear data", footer: "Shortcuts and Continue Watching are never touched by these."
+            ) {
+                row(.cache, "Clear cache", "Delete cached images and files", first: true)
+                row(.cookies, "Clear cookies", "Delete all site cookies and login sessions")
+                row(.history, "Clear browsing history", "Delete your visited pages history")
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(PanuraTheme.background)
-        .navigationTitle("Web Browser")
-        .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(
-            confirming?.title ?? "",
-            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("Clear", role: .destructive) {
-                if let target = confirming { clear(target) }
+        .floatingPanel(item: $confirming) { target in
+            FloatingAlert(title: target.title, text: target.message) {
+                AlertButton("Cancel")
+                AlertButton("Clear", icon: "trash", danger: true) { clear(target) }
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(confirming?.message ?? "")
         }
+    }
+
+    private func row(_ target: ClearTarget, _ title: String, _ note: String, first: Bool = false) -> some View {
+        GlassGroupRow(
+            icon: done == target ? "checkmark" : "trash", title: title,
+            note: done == target ? "Cleared" : note, first: first, action: { confirming = target }
+        )
     }
 
     private func clear(_ target: ClearTarget) {

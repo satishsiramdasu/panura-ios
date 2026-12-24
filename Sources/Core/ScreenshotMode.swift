@@ -37,6 +37,46 @@ enum ScreenshotMode {
         return arguments[i + 1]
     }
 
+    /// What is in front for this launch.
+    static var section: AppDestination {
+        switch screen {
+        case "web", "found", "options": return .web
+        case "videos": return .videos
+        default: return .home
+        }
+    }
+
+    /// The page over it, for the shots that are only for looking at.
+    static var place: Shell.Place? {
+        switch screen {
+        case "links": return .links
+        case "saved": return .saved
+        case "library": return .library(.history)
+        case "settings": return .settings(nil)
+        case "settings-subtitles": return .settings(.subtitles)
+        case "settings-about": return .settings(.about)
+        case "help": return .help
+        case "report": return .report
+        case "clear": return .clearData
+        default: return nil
+        }
+    }
+
+    /// Pop-ups and layers that are nobody's place.
+    @MainActor
+    static func openOverlay() async {
+        // Once the page under it is there to be drawn behind it.
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        switch screen {
+        case "cast": CastPicker.shared.open()
+        case "address": BrowserChrome.shared.homeAddressRequest += 1
+        case "options":
+            try? await Task.sleep(nanoseconds: 9_000_000_000)
+            BrowserChrome.shared.openOptions()
+        default: break
+        }
+    }
+
     /// The player opens by itself on this launch, over the bundled clip.
     static var wantsPlayer: Bool { isActive && screen.hasPrefix("player") }
 
@@ -98,6 +138,15 @@ enum ScreenshotMode {
     static func seedDefaults() {
         guard isActive else { return }
         let defaults = UserDefaults.standard
+        // Each launch says what Home it is of; the simulator keeps the last one.
+        defaults.set(screen == "newcomer" || screen == "welcome", forKey: "home_newcomer")
+        defaults.set(ProcessInfo.processInfo.arguments.contains("-panura-flat"), forKey: "look.flat")
+        if screen == "welcome" { defaults.set(false, forKey: "welcome_read") }
+        guard screen != "newcomer", screen != "welcome" else {
+            ["home_host_visits", "home_bookmarks", "home_resume", "home_history"]
+                .forEach(defaults.removeObject)
+            return
+        }
 
         // A fresh simulator has no history, and Home without its grids is a
         // screenshot of an empty screen. These are ordinary, legitimate video

@@ -17,14 +17,7 @@ struct CastSessionView: View {
     @ObservedObject private var flow = CastFlow.shared
     @ObservedObject private var panura = PanuraCastManager.shared
     @ObservedObject private var chromecast = CastManager.shared
-    @Environment(\.dismiss) private var systemDismiss
-    @Environment(\.castPageClose) private var pageClose
-
-    /// Closes the cast page. It is a layer in the shell rather than a
-    /// presentation, so the system's dismiss has nothing to act on there.
-    private func dismiss() {
-        if let pageClose { pageClose() } else { systemDismiss() }
-    }
+    @Environment(\.castPageClose) private var close
 
     var body: some View {
         Group {
@@ -59,7 +52,7 @@ struct CastSessionView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(PanuraTheme.background)
+        .pageBackdrop()
         // No banner of its own: this page is a layer inside the shell, above
         // everything but the shell's bottom edge, so the app's one banner stays
         // where it is underneath. See `RootTabView.shell`.
@@ -75,214 +68,131 @@ struct CastSessionView: View {
         } else if chromecast.isCasting {
             ChromecastControlView()
         } else if !flow.queue.isEmpty {
-            // Nothing on the TV yet but things lined up for it — the queue is
-            // the whole story, so it gets the screen to itself.
-            NavigationStack { CastQueueView() }
+            CastQueueView()
         } else {
-            // Nothing on any television. The picker is a panel at the root now
-            // and cannot be drawn above this sheet, so this closes and opens it
-            // — which is also the honest order of events: there is nothing to
-            // control until a TV has been chosen.
-            VStack(spacing: 14) {
-                CastMark()
-                    .frame(width: 34, height: 34)
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                Text("Nothing is on a TV").font(.headline)
-                Button("Choose a television") {
-                    dismiss()
+            CastStep(icon: "tv", title: "Nothing is on a TV") {
+                PanelButton(text: "Choose a TV", icon: "tv") {
+                    close()
                     CastPicker.shared.open()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(PanuraTheme.accent)
-                // Needed now the screen is a page. As a sheet this state could
-                // be swiped away, so the only button it had to offer was the
-                // one that goes forward.
-                Button("Close") { dismiss() }
-                    .font(.subheadline)
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                PanelAction(text: "Close", icon: "xmark", action: close)
             }
-            .padding(28)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(PanuraTheme.background)
         }
     }
 
-    /// One layout for all three waiting states, because they differ only in what
-    /// they can honestly say. A determinate bar appears only where there is a
-    /// real number behind it — a fake one that sits at 90% teaches people to
-    /// distrust every bar in the app.
+    /// The waiting states differ only in what they can honestly say. A bar that
+    /// fills appears only where there is a real number behind it.
     private func busy(
         title: String, caption: String, detail: String,
         progress: Float?, overridable: Bool = false
     ) -> some View {
-        VStack(spacing: 18) {
-            CastMark(connected: true)
-                .frame(width: 44, height: 44)
-                .foregroundStyle(PanuraTheme.accent)
-
-            VStack(spacing: 6) {
-                Text(caption).font(.headline)
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-            }
-
-            if let progress {
-                VStack(spacing: 6) {
-                    ProgressView(value: Double(progress)).tint(PanuraTheme.accent)
-                    Text("\(Int(progress * 100))%")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                }
-            } else {
-                ProgressView().tint(PanuraTheme.accent)
-            }
-
-            Text(detail)
-                .font(.footnote)
-                .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 12) {
-                Button("Cancel", role: .cancel) { flow.cancel() }
-                    .buttonStyle(.bordered)
-
-                // Only where the conversion is a judgement about this TV, not
-                // a limit of the receiver.
-                if overridable {
-                    Button("Send original") { flow.sendOriginal() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(PanuraTheme.accent)
+        CastStep(icon: "tv.fill", title: caption, name: title, detail: detail) {
+            Group {
+                if let progress {
+                    VStack(spacing: 6) {
+                        ProgressView(value: Double(progress))
+                        Text("\(Int(progress * 100))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                    }
+                } else {
+                    ProgressView()
                 }
             }
-            .font(.subheadline)
+            .tint(PanuraTheme.accent)
+            .padding(.bottom, 10)
+            // Only where the conversion is a judgement about this TV, not a
+            // limit of the receiver.
+            if overridable {
+                PanelAction(text: "Send original", icon: "paperplane") { flow.sendOriginal() }
+            }
+            PanelAction(text: "Cancel", icon: "xmark") { flow.cancel() }
         }
-        .padding(28)
-        .frame(maxWidth: .infinity)
-        .background(PanuraTheme.surface)
-        .presentationDetents([.height(progress == nil ? 300 : 340)])
-        // The work carries on behind a dismissed sheet, and there would be no
-        // way back to the Cancel that stops it.
-        .interactiveDismissDisabled()
     }
 
-    /// The conversion, offered. Says what it is and, when one is due, that an
-    /// ad comes with it — a rewarded ad's reward has to be named before the ad.
+    /// The conversion, offered. When one is due it says that an ad comes with
+    /// it: a rewarded ad's reward has to be named before the ad.
     private func conversionOffer(title: String, explanation: String, overridable: Bool) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: "wand.and.stars")
-                .font(.title2)
-                .foregroundStyle(PanuraTheme.accent)
-            VStack(spacing: 6) {
-                Text("This video needs converting for the TV").font(.headline)
-                    .multilineTextAlignment(.center)
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-            }
-            Text(explanation)
-                .font(.footnote)
-                .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Button { flow.answerConversion(.convert) } label: {
-                Label("Convert and play on TV", systemImage: "play.tv")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 46)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(PanuraTheme.accent)
-
+        CastStep(
+            icon: "wand.and.stars", title: "This video needs converting for the TV", name: title,
+            detail: explanation
+        ) {
+            PanelButton(text: "Convert and play on TV", icon: "play.tv") { flow.answerConversion(.convert) }
             if FeatureFlags.adsEnabled, AdPolicy.allows(.conversion) {
                 Text("A short ad plays while it converts.")
                     .font(.caption)
                     .foregroundStyle(PanuraTheme.onSurfaceVariant)
             }
-
-            HStack(spacing: 12) {
-                Button("Cancel", role: .cancel) { flow.answerConversion(.cancel) }
-                    .buttonStyle(.bordered)
-                if overridable {
-                    Button("Send original") { flow.answerConversion(.original) }
-                        .buttonStyle(.bordered)
-                }
+            if overridable {
+                PanelAction(text: "Send original", icon: "paperplane") { flow.answerConversion(.original) }
             }
-            .font(.subheadline)
+            PanelAction(text: "Cancel", icon: "xmark") { flow.answerConversion(.cancel) }
         }
-        .padding(28)
-        .frame(maxWidth: .infinity)
-        .background(PanuraTheme.surface)
     }
 
     /// Which language to send. Asked once, before anything is prepared.
     private func audioQuestion(title: String, options: [CastLocalMedia.AudioOption]) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: "waveform")
-                .font(.title2)
-                .foregroundStyle(PanuraTheme.accent)
-            VStack(spacing: 6) {
-                Text("Which language?").font(.headline)
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
+        CastStep(
+            icon: "waveform", title: "Which language?", name: title,
+            detail: "This screen plays one language at a time. Surround tracks are sent as stereo."
+        ) {
+            ForEach(options) { option in
+                PanelAction(text: option.label, icon: "speaker.wave.2") { flow.pickAudio(option) }
             }
-            VStack(spacing: 8) {
-                ForEach(options) { option in
-                    Button { flow.pickAudio(option) } label: {
-                        Text(option.label)
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 44)
-                            .background(PanuraTheme.surfaceVariant, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            Text("This screen plays one language at a time. Surround tracks are sent as stereo.")
-                .font(.footnote)
-                .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Cancel", role: .cancel) { flow.cancel() }
-                .buttonStyle(.bordered)
-                .font(.subheadline)
+            PanelAction(text: "Cancel", icon: "xmark") { flow.cancel() }
         }
-        .padding(28)
-        .frame(maxWidth: .infinity)
-        .background(PanuraTheme.surface)
     }
 
     private func failure(_ message: String) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.largeTitle)
-                .foregroundStyle(.orange)
-            Text("That did not play").font(.headline)
-            Text(message)
-                .font(.footnote)
-                .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Close") {
+        CastStep(icon: "exclamationmark.triangle", title: "That did not play", detail: message) {
+            PanelButton(text: "Close") {
                 flow.cancel()
-                dismiss()
+                close()
             }
-                .buttonStyle(.borderedProminent)
-                .tint(PanuraTheme.accent)
         }
-        .padding(28)
-        .frame(maxWidth: .infinity)
-        .background(PanuraTheme.surface)
-        .presentationDetents([.height(280)])
+    }
+}
+
+/// One moment on the way to the TV: what is happening, to what, and what can be
+/// done about it.
+private struct CastStep<Actions: View>: View {
+    let icon: String
+    let title: String
+    var name: String?
+    var detail: String?
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        GeometryReader { page in
+            ScrollView {
+                VStack(spacing: 10) {
+                    Image(systemName: icon)
+                        .font(.system(size: 30, weight: .light))
+                        .foregroundStyle(PanuraTheme.accent)
+                        .frame(width: 80, height: 80)
+                        .glass(GlassShape.round(24))
+                        .padding(.bottom, 8)
+                    Text(title).font(.headline)
+                    if let name {
+                        Text(name)
+                            .font(.subheadline)
+                            .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                            .lineLimit(2)
+                    }
+                    if let detail {
+                        Text(detail)
+                            .font(.footnote)
+                            .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    VStack(spacing: 8) { actions }.padding(.top, 14)
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 340)
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: page.size.height)
+            }
+        }
     }
 }
 
@@ -295,21 +205,14 @@ struct CastSessionView: View {
 struct ChromecastControlView: View {
     @ObservedObject private var cast = CastManager.shared
     @ObservedObject private var flow = CastFlow.shared
-    @Environment(\.dismiss) private var systemDismiss
-    @Environment(\.castPageClose) private var pageClose
-
-    /// Closes the cast page. It is a layer in the shell rather than a
-    /// presentation, so the system's dismiss has nothing to act on there.
-    private func dismiss() {
-        if let pageClose { pageClose() } else { systemDismiss() }
-    }
+    @Environment(\.castPageClose) private var close
 
     var body: some View {
         VStack(spacing: 0) {
             CastControlBar(
                 device: cast.connectedDeviceName ?? "Chromecast",
                 note: cast.remoteTimeLeft.isEmpty ? nil : cast.remoteTimeLeft,
-                onDone: { dismiss() }
+                onDone: close
             )
 
             ScrollView {
@@ -323,15 +226,7 @@ struct ChromecastControlView: View {
                     // The one control the receiver answers for. No scrubber and
                     // no skips: a position this screen cannot trust would be a
                     // slider that fights the TV.
-                    Button { cast.toggleRemotePlay() } label: {
-                        Image(systemName: cast.isRemotePlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 30, weight: .bold))
-                            .foregroundStyle(PanuraTheme.onAccent)
-                            .frame(width: 74, height: 74)
-                            .background(Circle().fill(PanuraTheme.accent))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(cast.isRemotePlaying ? "Pause" : "Play")
+                    CastPlayButton(playing: cast.isRemotePlaying) { cast.toggleRemotePlay() }
 
                     castError
 
@@ -366,13 +261,12 @@ struct ChromecastControlView: View {
 
             CastStopButton(title: "Stop casting") {
                 cast.stopRemote()
-                dismiss()
+                close()
             }
             .padding(.horizontal, 22)
             .padding(.top, 10)
             .padding(.bottom, 8)
         }
-        .background(PanuraTheme.background)
     }
 
     /// What the receiver said when it refused.
@@ -399,7 +293,7 @@ struct ChromecastControlView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .background(PanuraTheme.surfaceVariant, in: RoundedRectangle(cornerRadius: 12))
+            .glassCard()
             .textSelection(.enabled)
         }
     }
@@ -416,7 +310,7 @@ struct ChromecastControlView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
-                .background(PanuraTheme.surfaceVariant, in: RoundedRectangle(cornerRadius: 12))
+                .glassCard()
         }
     }
 
@@ -461,7 +355,7 @@ struct ChromecastControlView: View {
                 .foregroundStyle(PanuraTheme.accent)
                 .padding(.horizontal, 16)
                 .frame(height: 38)
-                .background(PanuraTheme.accentSoft, in: Capsule())
+                .buttonGlass(Capsule())
                 .contentShape(Capsule())
             }
             .accessibilityLabel("Subtitles")
@@ -496,7 +390,7 @@ struct ChromecastControlView: View {
                     .foregroundStyle(PanuraTheme.accent)
                     .padding(.horizontal, 16)
                     .frame(height: 38)
-                    .background(PanuraTheme.accentSoft, in: Capsule())
+                    .buttonGlass(Capsule())
                     .contentShape(Capsule())
                 }
 
@@ -506,102 +400,49 @@ struct ChromecastControlView: View {
     }
 }
 
-/// What is lined up for the TV.
-///
-/// Shown on its own when nothing is playing yet, and as a section inside the
-/// controls once something is. Reorderable and removable, because a queue you
-/// cannot change is a list of regrets — and "Play now" is there because the
-/// commonest correction is wanting one of them immediately rather than fourth.
+/// What is lined up for a TV that is not playing anything yet.
 struct CastQueueView: View {
-    @ObservedObject private var flow = CastFlow.shared
     @ObservedObject private var cast = CastManager.shared
     @ObservedObject private var panura = PanuraCastManager.shared
-    @Environment(\.dismiss) private var systemDismiss
-    @Environment(\.castPageClose) private var pageClose
-
-    /// Closes the cast page. It is a layer in the shell rather than a
-    /// presentation, so the system's dismiss has nothing to act on there.
-    private func dismiss() {
-        if let pageClose { pageClose() } else { systemDismiss() }
-    }
+    @Environment(\.castPageClose) private var close
 
     var body: some View {
-        List {
-            if let playing = flow.nowPlaying {
-                Section {
-                    Label(playing.title, systemImage: "play.fill")
-                        .font(.subheadline)
-                        .lineLimit(2)
-                } header: { Text("On the TV") }
-            } else if !flow.queue.isEmpty {
-                Section {
-                    if cast.isConnected || panura.isTVConnected {
-                        Button { flow.advance() } label: { Label("Play queue", systemImage: "play.fill") }
-                    } else {
-                        Button("Choose a television") {
-                            dismiss()
-                            CastPicker.shared.open()
-                        }
-                    }
-                }
+        VStack(spacing: 0) {
+            HStack {
+                Text("Lined up for the TV")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: close) { HeaderGlyph(icon: "xmark") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
             }
-
-            Section {
-                if flow.queue.isEmpty {
-                    Text("Nothing queued")
-                        .font(.footnote)
-                        .foregroundStyle(PanuraTheme.onSurfaceVariant)
+            .padding(.horizontal, 22)
+            .padding(.top, 10)
+            CastQueueInline(fills: true)
+            Group {
+                if cast.isConnected || panura.isTVConnected {
+                    PanelButton(text: "Play queue", icon: "play.fill") { CastFlow.shared.advance() }
                 } else {
-                    ForEach(flow.queue) { item in
-                        HStack(spacing: 10) {
-                            Image(systemName: item.isStream ? "globe" : "film")
-                                .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                            Text(item.title).font(.subheadline).lineLimit(2)
-                        }
-                        .contextMenu {
-                            Button {
-                                flow.replace(with: [item] + flow.queue.filter { $0.id != item.id })
-                            } label: { Label("Play now", systemImage: "play.fill") }
-                            Button(role: .destructive) {
-                                flow.remove(item)
-                            } label: { Label("Remove", systemImage: "trash") }
-                        }
-                    }
-                    .onDelete { offsets in
-                        for index in offsets { flow.remove(flow.queue[index]) }
-                    }
-                    .onMove { source, destination in
-                        flow.move(from: source, to: destination)
+                    PanelButton(text: "Choose a TV", icon: "tv") {
+                        close()
+                        CastPicker.shared.open()
                     }
                 }
-            } header: {
-                Text(flow.queue.isEmpty ? "Up next" : "Up next · \(flow.queue.count)")
             }
-
-            if !flow.queue.isEmpty {
-                Section {
-                    Button("Clear queue", role: .destructive) { flow.clearQueue() }
-                }
-            }
-        }
-        .navigationTitle("Queue")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) { EditButton() }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                SheetCloseButton { dismiss() }
-            }
+            .padding(.horizontal, 22)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
         }
     }
 }
 
 private struct CastPageCloseKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
+    static let defaultValue: () -> Void = {}
 }
 
 extension EnvironmentValues {
     /// Set by the shell on the cast page it draws as a layer.
-    var castPageClose: (() -> Void)? {
+    var castPageClose: () -> Void {
         get { self[CastPageCloseKey.self] }
         set { self[CastPageCloseKey.self] = newValue }
     }
@@ -652,7 +493,7 @@ struct PhoneRelayNotice: View {
                 Spacer(minLength: 0)
             }
             .padding(12)
-            .background(PanuraTheme.surfaceVariant, in: RoundedRectangle(cornerRadius: 12))
+            .glassCard()
         }
     }
 }

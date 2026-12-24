@@ -501,6 +501,7 @@ final class CastFlow: ObservableObject {
     }
 
     private func play(_ item: CastQueueItem, auto: Bool) async {
+        Newcomer.hasCast()
         switch item.payload {
         case let .stream(media):
             stage = .sending(title: item.title, device: deviceName ?? "the TV")
@@ -541,6 +542,7 @@ final class CastFlow: ObservableObject {
     /// The caller has already resolved the file — reading it out of the photo
     /// library is the library's job, not this one's.
     func send(file: URL, title: String, id: String) {
+        Newcomer.hasCast()
         work?.cancel()
         pending = (file, title, id)
         showing = true

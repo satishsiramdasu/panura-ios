@@ -319,6 +319,8 @@ final class BrowsingStore: ObservableObject {
     @Published private(set) var watchLater: [SiteEntry] = []
     /// Per-URL, as a browser's history is: every distinct page is its own row.
     @Published private(set) var history: [SiteEntry] = []
+    /// What was searched for, newest first. It goes with the history.
+    @Published private(set) var searches: [String] = []
     /// Per-host, feeding Most Visited. Deliberately not capped to the history
     /// window, so a site you use constantly survives a burst of other browsing.
     @Published private(set) var hostVisits: [HostVisit] = []
@@ -354,6 +356,7 @@ final class BrowsingStore: ObservableObject {
     /// never read again after that.
     private let legacyBookmarksKey = "home_shortcuts"
     private let historyKey = "home_history"
+    private let searchesKey = "address_searches"
     private let hostVisitsKey = "home_host_visits"
     private let resumeKey = "home_resume"
     private let watchedKey = "home_watched"
@@ -391,6 +394,7 @@ final class BrowsingStore: ObservableObject {
             Self.save(bookmarks, bookmarksKey)
         }
         history = Self.load(historyKey) ?? []
+        searches = Self.load(searchesKey) ?? []
         watchLater = Self.load(watchLaterKey) ?? []
         resumes = Self.load(resumeKey) ?? []
         // Once: entries from before `finishedAt` that already sit in their
@@ -600,7 +604,10 @@ final class BrowsingStore: ObservableObject {
     func recordVisit(url: URL, title: String) {
         guard recordHistory else { return }
         guard let scheme = url.scheme, scheme.hasPrefix("http"), let rawHost = url.host else { return }
-        guard !Self.isOwnSearch(url) else { return }
+        guard !Self.isOwnSearch(url) else {
+            recordSearch(url)
+            return
+        }
 
         let key = url.absoluteString
         let isRestatement = key == lastRecordedURL
@@ -625,6 +632,25 @@ final class BrowsingStore: ObservableObject {
         persistHistory()
 
         bumpHost(rawHost, title: title, isRoot: url.path.isEmpty || url.path == "/", counts: !isRestatement)
+    }
+
+    private func recordSearch(_ url: URL) {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        // Google writes the spaces as pluses, and turns the page of one search
+        // without it being another.
+        let words = items?.first { $0.name == "q" }?.value?
+            .replacingOccurrences(of: "+", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard url.path.hasPrefix("/search"), let words, !words.isEmpty, searches.first != words else { return }
+        searches.removeAll { $0.caseInsensitiveCompare(words) == .orderedSame }
+        searches.insert(words, at: 0)
+        searches = Array(searches.prefix(30))
+        persistSearches()
+    }
+
+    func removeSearch(_ words: String) {
+        searches.removeAll { $0 == words }
+        persistSearches()
     }
 
     /// A site that could not be reached is not a visit. Its address was written
@@ -733,6 +759,8 @@ final class BrowsingStore: ObservableObject {
     func clearBrowsingHistory() {
         history.removeAll()
         persistHistory()
+        searches.removeAll()
+        persistSearches()
     }
 
     /// Most Visited is a tally of hosts, not a list of pages, and someone who
@@ -1118,6 +1146,7 @@ final class BrowsingStore: ObservableObject {
     private func persistBookmarks() { Self.save(bookmarks, bookmarksKey) }
     private func persistWatchLater() { Self.save(watchLater, watchLaterKey) }
     private func persistHistory() { Self.save(history, historyKey) }
+    private func persistSearches() { Self.save(searches, searchesKey) }
     private func persistHostVisits() { Self.save(hostVisits, hostVisitsKey) }
     private func persistResumes() { Self.save(resumes, resumeKey) }
 

@@ -88,6 +88,7 @@ final class PlaybackSession: ObservableObject {
         // A new video replaces whatever was in the background; two engines
         // running at once is two soundtracks.
         if minimized != nil { stop() }
+        Newcomer.hasPlayed()
         presented = Playing(item: item, playlist: playlist ?? episodes(around: item))
     }
 
@@ -148,6 +149,7 @@ final class PlaybackSession: ObservableObject {
         guard let next = pending else { return }
         pending = nil
         if minimized != nil { stop() }
+        Newcomer.hasPlayed()
         presented = next
     }
 

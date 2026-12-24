@@ -1,332 +1,259 @@
 import SwiftUI
 
-/// Paste-a-URL playback — Android's Network Stream tab, feature for feature:
-/// the URL field with paste and clear, advanced options for the two headers a
-/// gated CDN checks, a recent list, and the channel browser that appears when a
-/// URL turns out to be an M3U playlist rather than one stream.
+/// Direct Links: an address you already have, a stream, a video file or a
+/// playlist. It is typed at the bottom, on the keyboard, under the ones played
+/// before; a playlist takes the page over with its channels.
 struct StreamView: View {
     @StateObject private var model = StreamModel()
-    var onClose: () -> Void = {}
+    @ObservedObject private var shell = Shell.shared
     @State private var urlText = ""
     @State private var referer = ""
     @State private var userAgent = ""
     @State private var showAdvanced = false
     @State private var playIndex = 0
+    @State private var clearing = false
     /// Playlist search and group filter.
     @State private var query = ""
     @State private var group: String?
 
+    private var typed: String { urlText.trimmingCharacters(in: .whitespaces) }
+
     var body: some View {
-        VStack(spacing: 0) {
-            InnerPageHeader(
-                title: model.playlist == nil ? "Direct Links" : "Playlist",
-                onClose: onClose
+        InnerPage(title: model.playlist == nil ? "Direct Links" : "Playlist", options: options) {
+            if let playlist = model.playlist { channels(of: playlist) } else { links }
+        }
+        .onChange(of: urlText) { _ in model.error = nil }
+        .confirmPanel(
+            isPresented: $clearing, title: "Clear recent links?",
+            text: "Only the list goes. No video is deleted.", action: "Clear"
+        ) { model.clearHistory() }
+    }
+
+    private var options: [PageOption] {
+        guard model.playlist == nil, !model.history.isEmpty else { return [] }
+        return [PageOption(title: "Clear recent links", icon: "trash", danger: true) { clearing = true }]
+    }
+
+    // MARK: links
+
+    private var links: some View {
+        FloatingPage {
+            if model.history.isEmpty {
+                EmptyNote(
+                    icon: "clock.arrow.circlepath", title: "No recent links",
+                    text: "Paste a video or .m3u playlist link below. The ones you play are kept here."
+                )
+            } else {
+                recent
+            }
+        } bar: {
+            VStack(spacing: 6) {
+                if let error = model.error {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(PanuraTheme.error)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .floatingGlass(GlassShape.round(16))
+                        .padding(.horizontal, 12)
+                }
+                if showAdvanced { advanced }
+                linkBar
+            }
+        }
+    }
+
+    private var linkBar: some View {
+        FloatingControls(home: shell.homeUnderSection, onBack: { shell.closeLinks() }) {
+            FloatingField(
+                text: $urlText, prompt: "Video or playlist link", icon: "link",
+                keyboard: .URL, submit: .go, onSubmit: play
+            ) {
+                FieldGlyph(
+                    icon: "slider.horizontal.3",
+                    label: showAdvanced ? "Hide link options" : "Link options",
+                    tint: showAdvanced ? PanuraTheme.accent : PanuraTheme.onSurfaceVariant
+                ) {
+                    withAnimation(.easeOut(duration: 0.18)) { showAdvanced.toggle() }
+                }
+            }
+            .disabled(model.isLoading)
+        } end: {
+            // Paste until there is a link, then play it.
+            if model.isLoading {
+                FloatingSeat { ProgressView().controlSize(.small) }
+            } else if typed.isEmpty {
+                FloatingSeat {
+                    FloatingBarButton(icon: "doc.on.clipboard", label: "Paste") {
+                        urlText = (UIPasteboard.general.string ?? "")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                }
+            } else {
+                FloatingAccentSeat(icon: "play.fill", label: "Play", action: play)
+            }
+        }
+    }
+
+    /// The two things a gated site checks. Away until asked for: most links need
+    /// neither.
+    private var advanced: some View {
+        VStack(spacing: 8) {
+            PanelField(
+                label: "Page the link came from", text: $referer,
+                prompt: "https://site.com/watch/123", keyboard: .URL
             )
-            Group {
-                if model.playlist != nil { playlistView } else { entryView }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            PanelField(label: "User-Agent", text: $userAgent, prompt: "Mozilla/5.0 …")
         }
-        .background(PanuraTheme.background)
+        .padding(12)
+        .floatingGlass(GlassShape.round(20))
+        .padding(.horizontal, 12)
     }
 
-    // MARK: entry
-
-    private var entryView: some View {
+    private var recent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                intro
-                urlField
-
-                Button { play() } label: {
-                    HStack(spacing: 8) {
-                        if model.isLoading {
-                            ProgressView().controlSize(.small).tint(PanuraTheme.onAccent)
-                            Text("Checking the link…")
-                        } else {
-                            Image(systemName: "play.fill")
-                            Text("Play")
-                        }
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(PanuraTheme.accent, in: RoundedRectangle(cornerRadius: 12))
-                    .foregroundStyle(PanuraTheme.onAccent)
-                }
-                .buttonStyle(.plain)
-                .disabled(urlText.trimmingCharacters(in: .whitespaces).isEmpty || model.isLoading)
-                .opacity(urlText.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
-
-                advancedOptions
-                if !model.history.isEmpty { historySection }
-            }
-            .padding(16)
-        }
-    }
-
-    /// What this screen is for, said once.
-    ///
-    /// The icon is the aerial rather than the app's mark: a sheet needs to say
-    /// what *it* is, and every other way into playback — the browser, the
-    /// library, a server — has a picture of its own.
-    private var intro: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(PanuraTheme.accent)
-                .frame(width: 44, height: 44)
-                .background(PanuraTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
-            Text("Play an address you already have — a stream, a video file, or a playlist. Nothing here is saved except the recent list below.")
-                .font(.caption)
-                .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var urlField: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Stream URL")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(PanuraTheme.onSurfaceVariant)
-            HStack(spacing: 6) {
-                TextField("https://example.com/master.m3u8", text: $urlText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .submitLabel(.go)
-                    .onSubmit { play() }
-                if urlText.isEmpty {
-                    // Pasting is how a stream URL gets here nine times in ten.
-                    Button {
-                        urlText = UIPasteboard.general.string ?? ""
-                    } label: { Image(systemName: "doc.on.clipboard") }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(PanuraTheme.accent)
-                } else {
-                    Button { urlText = ""; model.error = nil } label: {
-                        Image(systemName: "xmark.circle.fill")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                }
-            }
-            .padding(14)
-            .background(PanuraTheme.surfaceVariant, in: RoundedRectangle(cornerRadius: 12))
-
-            if let error = model.error {
-                Text(error).font(.caption).foregroundStyle(PanuraTheme.error)
-            }
-        }
-    }
-
-    /// The two headers a gated CDN actually checks. Collapsed, because most
-    /// links need neither and an open form of empty fields reads as work.
-    private var advancedOptions: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation(.easeOut(duration: 0.18)) { showAdvanced.toggle() }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "slider.horizontal.3")
-                    Text("Advanced options").font(.subheadline.weight(.medium))
-                    Spacer()
-                    Image(systemName: showAdvanced ? "chevron.up" : "chevron.down")
-                        .font(.caption)
-                }
-                .foregroundStyle(PanuraTheme.onSurfaceVariant)
-            }
-            .buttonStyle(.plain)
-
-            if showAdvanced {
-                field("Source page URL", placeholder: "https://site.com/watch/123", text: $referer)
-                Text("Sent as the Referer. Many CDNs refuse a stream without the page it belongs to.")
-                    .font(.caption2)
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                field("User-Agent", placeholder: "Mozilla/5.0 …", text: $userAgent)
-            }
-        }
-        .padding(14)
-        .background(PanuraTheme.surfaceContainer, in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func field(_ label: String, placeholder: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption.weight(.medium)).foregroundStyle(PanuraTheme.onSurfaceVariant)
-            HStack(spacing: 6) {
-                TextField(placeholder, text: text)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                if !text.wrappedValue.isEmpty {
-                    Button { text.wrappedValue = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                }
-            }
-            .padding(12)
-            .background(PanuraTheme.surfaceVariant, in: RoundedRectangle(cornerRadius: 10))
-        }
-    }
-
-    private var historySection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("Recent", systemImage: "clock.arrow.circlepath")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                Spacer()
-                Button("Clear all") { model.clearHistory() }
-                    .font(.caption)
-            }
-            ForEach(model.history, id: \.self) { entry in
-                Button {
-                    urlText = entry
-                    play()
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "link")
-                            .font(.footnote)
-                            .foregroundStyle(PanuraTheme.accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(URL(string: entry)?.host ?? entry)
-                                .font(.subheadline).lineLimit(1)
-                            Text(entry)
-                                .font(.caption2)
-                                .foregroundStyle(PanuraTheme.onSurfaceVariant)
+            LazyVStack(spacing: 8) {
+                ForEach(model.history, id: \.self) { entry in
+                    HStack(spacing: 0) {
+                        Button {
+                            urlText = entry
+                            play()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "link")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(PanuraTheme.accent)
+                                    .frame(width: 36, height: 36)
+                                    .background(Color.white.opacity(0.10), in: GlassShape.round(10))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(Self.host(of: entry))
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(PanuraTheme.onSurface)
+                                    Text(entry)
+                                        .font(.caption2)
+                                        .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                                }
                                 .lineLimit(1)
-                        }
-                        Spacer(minLength: 4)
-                        Button { model.remove(entry) } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption)
-                                .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.leading, 12)
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .disabled(model.isLoading)
+                        FieldGlyph(icon: "xmark", label: "Remove") { model.remove(entry) }
+                            .padding(.trailing, 6)
                     }
-                    .padding(12)
-                    .background(PanuraTheme.surfaceContainer, in: RoundedRectangle(cornerRadius: 12))
+                    .glassCard()
                 }
-                .buttonStyle(.plain)
+                FloatingListEnd()
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
         }
+        .scrollDismissesKeyboard(.immediately)
+    }
+
+    private static func host(of address: String) -> String {
+        guard let host = URL(string: address)?.host else { return address }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
     // MARK: playlist
 
     private var filteredChannels: [M3UChannel] {
         guard let playlist = model.playlist else { return [] }
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let q = query.trimmingCharacters(in: .whitespaces)
         return playlist.channels.filter { channel in
             (group == nil || channel.group == group)
-                && (q.isEmpty || channel.name.lowercased().contains(q))
+                && (q.isEmpty || channel.name.localizedCaseInsensitiveContains(q))
         }
     }
 
-    @ViewBuilder
-    private var playlistView: some View {
-        if let playlist = model.playlist {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Button {
-                        model.clearPlaylist()
-                        query = ""
-                        group = nil
-                    } label: {
-                        Label("Back", systemImage: "chevron.left")
-                            .labelStyle(.iconOnly)
-                            .font(.system(size: 15, weight: .semibold))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(PanuraTheme.accent)
-                    // The title is in the bar above; this says how much of it
-                    // you are looking at, which the bar cannot.
-                    Text(
-                        "\(playlist.channels.count) channels"
-                            + (filteredChannels.count != playlist.channels.count
-                               ? " · \(filteredChannels.count) shown" : "")
-                    )
-                    .font(.caption)
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.footnote)
-                        .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                    TextField("Search playlist…", text: $query)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 38)
-                .background(PanuraTheme.surfaceVariant, in: Capsule())
-                .padding(.horizontal, 16)
-
-                if !playlist.groups.isEmpty {
+    private func channels(of playlist: M3UPlaylist) -> some View {
+        let shown = filteredChannels
+        let groups = playlist.groups
+        return FloatingPage {
+            VStack(spacing: 4) {
+                if !groups.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            groupChip(nil, label: "All")
-                            ForEach(playlist.groups, id: \.self) { groupChip($0, label: $0) }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                    }
-                }
-
-                List {
-                    ForEach(Array(filteredChannels.enumerated()), id: \.element.id) { index, channel in
-                        Button { playChannel(channel, at: index) } label: {
-                            HStack(spacing: 12) {
-                                if let logo = channel.logo {
-                                    RemoteImage(url: logo) { image in
-                                        image.resizable().scaledToFit()
-                                    } placeholder: {
-                                        Image(systemName: "tv").foregroundStyle(PanuraTheme.onSurfaceVariant)
-                                    }
-                                    .frame(width: 34, height: 34)
-                                } else {
-                                    Image(systemName: "tv")
-                                        .frame(width: 34)
-                                        .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                            GlassChip(label: "All", selected: group == nil) { group = nil }
+                            ForEach(groups, id: \.self) { name in
+                                GlassChip(label: name, selected: group == name) {
+                                    group = group == name ? nil : name
                                 }
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(channel.name).font(.subheadline).lineLimit(1)
-                                    if let group = channel.group {
-                                        Text(group)
-                                            .font(.caption2)
-                                            .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                                    }
-                                }
-                                Spacer(minLength: 0)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 16)
                     }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                if shown.isEmpty {
+                    EmptyNote(
+                        icon: "magnifyingglass", title: "No channels found",
+                        text: query.isEmpty
+                            ? "No channels in this category." : "Try a different search or category."
+                    )
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 8) {
+                            ForEach(Array(shown.enumerated()), id: \.element.id) { index, channel in
+                                channelRow(channel) { playChannel(channel, at: index) }
+                            }
+                            FloatingListEnd()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                    }
+                    .scrollDismissesKeyboard(.immediately)
+                }
+            }
+        } bar: {
+            FloatingControls(onBack: closePlaylist) {
+                FloatingField(text: $query, prompt: "Search \(playlist.channels.count) channels")
             }
         }
     }
 
-    private func groupChip(_ value: String?, label: String) -> some View {
-        Button { group = value } label: {
-            Text(label)
-                .font(.caption.weight(.medium))
+    private func channelRow(_ channel: M3UChannel, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Group {
+                    if let logo = channel.logo {
+                        RemoteImage(url: logo) { $0.resizable().scaledToFit() } placeholder: {
+                            Image(systemName: "tv").foregroundStyle(PanuraTheme.onSurfaceVariant)
+                        }
+                    } else {
+                        Image(systemName: "tv").foregroundStyle(PanuraTheme.onSurfaceVariant)
+                    }
+                }
+                .frame(width: 40, height: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(channel.name)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(PanuraTheme.onSurface)
+                    if let group = channel.group, !group.isEmpty {
+                        Text(group).font(.caption2).foregroundStyle(PanuraTheme.onSurfaceVariant)
+                    }
+                }
                 .lineLimit(1)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background(
-                    Capsule().fill(group == value ? PanuraTheme.accentSoft : PanuraTheme.surfaceVariant)
-                )
-                .foregroundStyle(group == value ? PanuraTheme.accent : PanuraTheme.onSurfaceVariant)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .glassCard()
+            .contentShape(GlassShape.card)
         }
         .buttonStyle(.plain)
+    }
+
+    private func closePlaylist() {
+        model.clearPlaylist()
+        query = ""
+        group = nil
     }
 
     // MARK: playback
@@ -378,7 +305,7 @@ struct StreamView: View {
         let trimmed = urlText.trimmingCharacters(in: .whitespaces)
         guard !model.isLoading else { return }
         guard let raw = Self.address(from: trimmed) else {
-            model.error = "That is not an address. Paste the link to the stream — it usually starts with http:// and ends in .m3u8, .mp4 or .m3u."
+            model.error = "That is not an address. A link usually starts with http:// and ends in .m3u8, .mp4 or .m3u."
             return
         }
         // Pasted links and .m3u entries commonly carry the gate as
@@ -397,7 +324,7 @@ struct StreamView: View {
             let reachable = await StreamProbe.reachable(url: url, headers: headers)
             guard reachable else {
                 model.isLoading = false
-                model.error = "Could not open that link. Check the address, or add the page it came from under Advanced options."
+                model.error = "Could not open that link. Check the address, or add the page it came from in the link options."
                 return
             }
 
@@ -423,10 +350,8 @@ struct StreamView: View {
 
     /// A channel out of a loaded list.
     ///
-    /// Closes this screen like a single address does. The list is not lost
-    /// with it — `channelPlaylist()` goes to the player, so next and previous
-    /// still walk the channels in the order they were being read — and the
-    /// address is in the recents, so the list is one tap from coming back.
+    /// The list stays open behind the player, and goes to it too: next and
+    /// previous walk the channels in the order they were being read.
     private func playChannel(_ channel: M3UChannel, at index: Int) {
         playIndex = index
         // An episode goes on to the next of its show; anything else, to the

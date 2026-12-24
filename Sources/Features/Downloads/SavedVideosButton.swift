@@ -1,25 +1,21 @@
 import SwiftUI
 
-/// The header's Downloads button, drawn the way Android's `ShellActionButton` is.
+/// The way to Saved Videos, at the end of the address bar.
 ///
-/// At rest, the Download glyph. While something downloads, the same glyph at
-/// the same size: its tray held still and its arrow looping down through the
-/// ring — in from the top, out into the tray, and in again — with the ring
-/// filling as the download goes, or turning when the size is not known yet. A
-/// dot means something finished that has not been looked at.
+/// At rest, a plain glyph. While a video is being saved its tray holds still and
+/// its arrow loops down into it. A dot means one finished that has not been
+/// looked at.
 ///
 /// The glyph is Material's rounded Download, in its own 24-unit grid, cut at
 /// 17/24 as Android cuts it. An SF Symbol cannot be cut that way: its arrow and
 /// tray do not sit on the same lines, so the fall broke the shaft into pieces.
-struct DownloadsHeaderButton: View {
-    let action: () -> Void
+struct SavedVideosButton: View {
     @ObservedObject private var store = DownloadStore.shared
 
     var body: some View {
-        Button(action: action) {
-            ZStack {
+        Button { Shell.shared.open(.saved) } label: {
+            Group {
                 if store.isDownloading {
-                    ring
                     FallingArrow()
                 } else {
                     DownloadGlyph()
@@ -33,27 +29,11 @@ struct DownloadsHeaderButton: View {
                         }
                 }
             }
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+            .frame(width: BarMetrics.height, height: BarMetrics.height)
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(store.isDownloading ? "Downloads, downloading" : "Downloads")
-    }
-
-    @ViewBuilder
-    private var ring: some View {
-        if let progress = store.runningProgress {
-            ZStack {
-                Circle().stroke(PanuraTheme.onSurface.opacity(0.18), lineWidth: 2)
-                Circle()
-                    .trim(from: 0, to: progress)
-                    .stroke(PanuraTheme.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            .frame(width: 36, height: 36)
-        } else {
-            SpinningRing().frame(width: 36, height: 36)
-        }
+        .accessibilityLabel(store.isDownloading ? "Saved videos, saving" : "Saved videos")
     }
 }
 
@@ -144,19 +124,5 @@ private struct FallingArrow: View {
             }
             .frame(width: size, height: size)
         }
-    }
-}
-
-private struct SpinningRing: View {
-    @State private var turn = false
-
-    var body: some View {
-        Circle()
-            .trim(from: 0, to: 0.7)
-            .stroke(PanuraTheme.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            .rotationEffect(.degrees(turn ? 360 : 0))
-            .onAppear {
-                withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) { turn = true }
-            }
     }
 }

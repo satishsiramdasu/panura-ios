@@ -21,10 +21,9 @@ enum PrivateSwitch {
 
 /// Browser state that outlives the browser screen.
 ///
-/// Two things need to be readable from outside `BrowserView`, and for the same
-/// reason Android keeps them on a shared ViewModel: Home's address pill carries
-/// the incognito toggle, and the app's one bottom bar hides while the browser is
-/// scrolled — neither of those views owns the web view they describe.
+/// Read from outside `BrowserView`, for the reason Android keeps it on a shared
+/// ViewModel: the address bar is on Home too, and carries the private switch and
+/// the page that is open.
 @MainActor
 final class BrowserSession: ObservableObject {
     static let shared = BrowserSession()
@@ -33,11 +32,6 @@ final class BrowserSession: ObservableObject {
     /// when this flips, and history recording stops — the two halves of what
     /// "private" has to mean.
     @Published private(set) var privateMode = false
-
-    /// False while the page is being scrolled down. The bar animates its height
-    /// away in place rather than sliding over the content, so nothing it covers
-    /// can end up out of reach.
-    @Published var barVisible = true
 
     /// The page the browser is on, kept here rather than only on the model.
     ///
@@ -74,52 +68,5 @@ final class BrowserSession: ObservableObject {
         // Bookmarks and resume points are explicit user actions and still
         // persist; only the passive record stops.
         BrowsingStore.shared.recordHistory = !on
-    }
-
-    /// Called from the web view's scroll: down hides the bar, up brings it back.
-    /// The threshold matches Android's 8px — small enough to feel immediate,
-    /// large enough that a settling page does not flap the bar.
-    /// How far the finger has gone in its current direction.
-    ///
-    /// The bar used to move the instant one scroll event reported more than
-    /// eight points, which is what a thumb-flicked page does on its very first
-    /// event and what a page dragged steadily never does. Accumulating until
-    /// the movement adds up, and starting again whenever the direction changes,
-    /// is a threshold on intent rather than on speed - the same reading
-    /// `ShellChrome` takes, and for the same reason.
-    private var travel: CGFloat = 0
-
-    /// Far enough to mean it, going away. Shorter coming back, because wanting
-    /// the address is something you want now, where wanting it gone is
-    /// something you want for a while.
-    private static let hideAfter: CGFloat = 40
-    private static let showAfter: CGFloat = 16
-
-    /// Unlike the shell above it, the bar returns on the way up rather than
-    /// waiting for the top of the page.
-    ///
-    /// They are not the same thing and should not behave the same. The header
-    /// and the tab strip are about the app, and a reader who has not finished
-    /// reading has no use for either - so those wait for the top, which is the
-    /// one unambiguous statement that reading is over. The address is about the
-    /// page being read: it says where you are, and it is the only way to go
-    /// anywhere else. Making somebody scroll to the top of a long article to
-    /// reach it is making them travel to leave.
-    func scrolled(by delta: CGFloat) {
-        if delta > 0 ? travel < 0 : travel > 0 { travel = 0 }
-        travel += delta
-        if travel >= Self.hideAfter {
-            travel = 0
-            if barVisible { barVisible = false }
-        } else if travel <= -Self.showAfter {
-            travel = 0
-            if !barVisible { barVisible = true }
-        }
-    }
-
-    /// Leaving the browser must not strand the bar off screen.
-    func showBar() {
-        travel = 0
-        barVisible = true
     }
 }

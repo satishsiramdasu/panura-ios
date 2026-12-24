@@ -588,6 +588,30 @@ extension CastManager: GCKRemoteMediaClientListener {
     }
 
     /// Shows one subtitle on the television, or none.
+    private var remoteClient: GCKRemoteMediaClient? {
+        GCKCastContext.sharedInstance().sessionManager.currentCastSession?.remoteMediaClient
+    }
+
+    /// Where the video on the TV is by now, worked out from its last report.
+    var livePosition: TimeInterval {
+        let at = remoteClient?.approximateStreamPosition() ?? 0
+        return at.isFinite ? max(0, at) : 0
+    }
+
+    /// How long it is, or 0 where it has no end.
+    var liveDuration: TimeInterval {
+        let length = remoteClient?.mediaStatus?.mediaInformation?.streamDuration ?? 0
+        return length.isFinite ? max(0, length) : 0
+    }
+
+    func seekRemote(by seconds: TimeInterval) {
+        guard let client = remoteClient else { return }
+        let options = GCKMediaSeekOptions()
+        options.interval = max(0, livePosition + seconds)
+        options.resumeState = .unchanged
+        client.seek(with: options)
+    }
+
     func selectSubtitle(_ id: Int?) {
         guard let client = GCKCastContext.sharedInstance()
             .sessionManager.currentCastSession?.remoteMediaClient else { return }

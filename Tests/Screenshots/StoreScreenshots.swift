@@ -72,6 +72,24 @@ final class StoreScreenshots: XCTestCase {
         shoot("x8-landscape-settings", screen: "player-landscape-settings", settle: Settle.controls, tree: false)
     }
 
+    /// Every page and pop-up that can be reached without a tap, in both styles.
+    /// For looking at, not for the store.
+    func testCapturePages() throws {
+        let pages = [
+            "home", "newcomer", "welcome", "address", "cast", "videos", "links", "saved", "library",
+            "settings", "settings-subtitles", "settings-about", "help", "report", "clear",
+        ]
+        for (index, page) in pages.enumerated() {
+            shoot(String(format: "p%02d-", index + 1) + page, screen: page, settle: Settle.plain, tree: false)
+        }
+        shoot("p20-web", screen: "web", settle: Settle.web, tree: false)
+        shoot("p21-found", screen: "found", settle: Settle.web, tree: false)
+        shoot("p22-options", screen: "options", settle: Settle.web, tree: false)
+        for page in ["home", "cast", "settings", "links"] {
+            shoot("p3-flat-" + page, screen: page, settle: Settle.plain, tree: false, extra: ["-panura-flat"])
+        }
+    }
+
     /// Launches the app straight into one screen, waits, photographs it, and
     /// leaves it terminated so the next launch starts clean.
     private func shoot(

@@ -1,27 +1,15 @@
 import SwiftUI
 
-/// Downloads, as a page above the whole app — Android's `DownloadsTab`.
-///
-/// A sheet rather than a section (Android 2767295): a download running is
-/// something to see from wherever you are, not a place to go.
-///
-/// Top to bottom: a search field, a line saying what the saved videos take up
-/// and how many are still going (with Cancel all), then one card per video —
-/// poster, title, resolution and length, size and date, an inline pause or
-/// resume, and a menu of Rename and Delete. Delete always asks.
+/// Saved Videos: what they take up, then a card for each, with its search at
+/// the bottom.
 struct DownloadsPage: View {
-    /// Leaves the page, back to the section underneath.
-    var onClose: () -> Void
-    /// Reopens the page a download came from, for a fresh link.
-    var onOpenPage: (String) -> Void
-
     @ObservedObject private var store = DownloadStore.shared
+    @ObservedObject private var shell = Shell.shared
     @State private var query = ""
     @State private var expired: DownloadEntry?
     @State private var renaming: DownloadEntry?
-    @State private var newTitle = ""
     @State private var deleting: DownloadEntry?
-    @State private var confirmCancelAll = false
+    @State private var cancelling = false
 
     private var shown: [DownloadEntry] {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -30,123 +18,83 @@ struct DownloadsPage: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if store.entries.isEmpty { empty } else { content }
+        InnerPage(title: "Saved Videos") {
+            FloatingPage {
+                if store.entries.isEmpty {
+                    EmptyNote(
+                        icon: "film", title: "No saved videos yet",
+                        text: "Save a video from a page and it waits here, ready offline."
+                    )
+                } else {
+                    list
+                }
+            } bar: {
+                // The search is there when there is something to search; the way
+                // out always.
+                FloatingControls(home: shell.homeUnderSection, onBack: { shell.closeSaved() }) {
+                    if store.entries.isEmpty {
+                        Spacer(minLength: 0)
+                    } else {
+                        FloatingField(text: $query, prompt: "Search saved videos")
+                    }
+                }
             }
-            .background(PanuraTheme.background)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                InnerPageHeader(title: "Downloads", onClose: onClose)
+        }
+        .floatingPanel(item: $expired) { entry in
+            FloatingAlert(
+                title: "Link expired",
+                text: "The site's link to this video has expired or is no longer valid, so it can't continue. Open the page and tap Save on the same video again. If it's the same video, it continues where it stopped; if not, it starts fresh."
+            ) {
+                AlertButton("Cancel")
+                AlertButton("Open page", main: true) { shell.browse(entry.pageURL) }
             }
-            .navigationBarHidden(true)
         }
-        .alert("This link has expired", isPresented: Binding(
-            get: { expired != nil }, set: { if !$0 { expired = nil } }
-        ), presenting: expired) { entry in
-            Button("Open page") {
-                onOpenPage(entry.pageURL)
+        .floatingPanel(item: $renaming) { RenamePanel(entry: $0) }
+        .floatingPanel(item: $deleting) { entry in
+            FloatingAlert(
+                title: "Delete video?",
+                text: "The saved copy is removed from this device. The page it came from is not affected."
+            ) {
+                AlertButton("Cancel")
+                AlertButton("Delete", icon: "trash", danger: true) { store.delete(entry.id) }
             }
-            Button("Delete", role: .destructive) { deleting = entry }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("The site no longer accepts this link, or it is invalid. Open the page to get a fresh one — saving again from the same page continues where this stopped.")
         }
-        .alert("Rename", isPresented: Binding(
-            get: { renaming != nil }, set: { if !$0 { renaming = nil } }
-        ), presenting: renaming) { entry in
-            TextField("Title", text: $newTitle)
-            Button("Rename") { store.rename(entry.id, to: newTitle) }
-            Button("Cancel", role: .cancel) {}
+        .floatingPanel(isPresented: $cancelling) {
+            FloatingAlert(
+                title: "Stop saving?",
+                text: "Every video still being saved is stopped and removed. Finished ones are kept."
+            ) {
+                AlertButton("Keep saving")
+                AlertButton("Stop all", icon: "xmark", danger: true) { store.cancelAllActive() }
+            }
         }
-        .alert("Delete video?", isPresented: Binding(
-            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
-        ), presenting: deleting) { entry in
-            Button("Delete", role: .destructive) { store.delete(entry.id) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("The saved copy is removed from this device. The page it came from is not affected.")
-        }
-        .alert("Cancel all downloads?", isPresented: $confirmCancelAll) {
-            Button("Cancel all", role: .destructive) { store.cancelAllActive() }
-            Button("Keep", role: .cancel) {}
-        } message: {
-            Text("This stops and removes every download in progress. Finished videos are kept.")
-        }
-    }
-
-    // MARK: empty
-
-    private var empty: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "arrow.down.to.line")
-                .font(.system(size: 30, weight: .medium))
-                .foregroundStyle(PanuraTheme.accent)
-                .frame(width: 72, height: 72)
-                .background(PanuraTheme.accentSoft, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            Text("No downloads yet").font(.headline)
-            Text("Save a video from the found-video sheet to watch it offline.")
-                .font(.footnote)
-                .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 280)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: list
 
-    private var content: some View {
-        VStack(spacing: 0) {
-            searchField
-            usageLine
-            if shown.isEmpty {
-                Text("No results for “\(query)”")
-                    .font(.body)
-                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        ForEach(shown) { entry in
-                            DownloadRow(
-                                entry: entry,
-                                onTap: { tap(entry) },
-                                onRename: { newTitle = entry.title; renaming = entry },
-                                onDelete: { deleting = entry }
-                            )
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+    private var list: some View {
+        ScrollView {
+            LazyVStack(spacing: 8) {
+                usageLine
+                ForEach(shown) { entry in
+                    DownloadRow(
+                        entry: entry,
+                        onTap: { tap(entry) },
+                        onRename: { renaming = entry },
+                        onDelete: { deleting = entry }
+                    )
                 }
-            }
-        }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(PanuraTheme.onSurfaceVariant)
-            TextField("Search downloads", text: $query)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
+                if shown.isEmpty {
+                    Text("No results for “\(query)”")
+                        .font(.subheadline)
                         .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                        .padding(.top, 48)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
+                FloatingListEnd()
             }
+            .padding(.horizontal, 16)
         }
-        .padding(.horizontal, 12)
-        .frame(height: 44)
-        .background(PanuraTheme.surfaceContainerHighest, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
+        .scrollDismissesKeyboard(.immediately)
     }
 
     /// How much the saved videos take, and how many are still going.
@@ -155,19 +103,18 @@ struct DownloadsPage: View {
         return HStack(spacing: 8) {
             Image(systemName: "arrow.down.to.line")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(PanuraTheme.onSurfaceVariant)
             Text(StreamProbe.formatSize(store.storageUsedBytes) + " used" + (active > 0 ? " · \(active) active" : ""))
                 .font(.footnote.weight(.medium))
-                .foregroundStyle(PanuraTheme.onSurfaceVariant)
             Spacer(minLength: 0)
             if active > 0 {
-                Button("Cancel all") { confirmCancelAll = true }
+                Button("Stop all") { cancelling = true }
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(PanuraTheme.accent)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
+        .foregroundStyle(PanuraTheme.onSurfaceVariant)
+        .padding(.horizontal, 4)
+        .frame(minHeight: 32)
     }
 
     private func tap(_ entry: DownloadEntry) {
@@ -185,14 +132,39 @@ struct DownloadsPage: View {
                     language: entry.subtitleLanguage ?? ""
                 )]
             }
-            // The player is the root's cover, and nothing modal is in its way:
-            // this is a page, so it stays exactly as it is underneath.
             PlaybackSession.shared.play(item)
         case .expired:
             expired = entry
         default:
             break
         }
+    }
+}
+
+/// A new name for a saved video.
+private struct RenamePanel: View {
+    @Environment(\.closePanel) private var close
+    let entry: DownloadEntry
+    @State private var title: String
+
+    init(entry: DownloadEntry) {
+        self.entry = entry
+        _title = State(initialValue: entry.title)
+    }
+
+    private var named: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    var body: some View {
+        FloatingPanel(title: "Rename") {
+            PanelField(label: "Name", text: $title, prompt: entry.title, onSubmit: save)
+            PanelButton(text: "Save", icon: "checkmark", enabled: named, action: save)
+                .padding(.top, 6)
+        }
+    }
+
+    private func save() {
+        guard named else { return }
+        close { DownloadStore.shared.rename(entry.id, to: title) }
     }
 }
 
@@ -246,8 +218,8 @@ private struct DownloadRow: View {
                     .padding(.bottom, 10)
             }
         }
-        .background(PanuraTheme.surfaceContainer, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .glassCard()
+        .contentShape(GlassShape.card)
         .onTapGesture(perform: onTap)
         .task(id: entry.status) {
             disk = stopped ? store.diskProgress(entry) : nil
@@ -275,7 +247,7 @@ private struct DownloadRow: View {
             if let at = entry.completedAt { parts.append(at.formatted(.dateTime.month(.abbreviated).day())) }
             return parts.joined(separator: " · ")
         case .downloading, .queued:
-            return progressText(done: entry.done, total: entry.total) ?? "Downloading…"
+            return progressText(done: entry.done, total: entry.total) ?? "Saving…"
         case .paused:
             return "Paused" + (stoppedAt.map { " · " + $0 } ?? "")
         case .failed:
@@ -313,7 +285,7 @@ private struct DownloadRow: View {
 
     // MARK: controls
 
-    /// Pause, resume, retry or a fresh link — inline, as Android has them.
+    /// Pause, resume, retry or a fresh link.
     @ViewBuilder
     private var inlineControl: some View {
         switch entry.status {

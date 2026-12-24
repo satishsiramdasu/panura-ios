@@ -58,6 +58,8 @@ final class NetworkBrowser: NSObject, ObservableObject {
     @Published private(set) var entries: [Entry] = []
     @Published private(set) var levels: [Level] = []
     @Published private(set) var isLoading = false
+    /// The server being looked through.
+    @Published private(set) var server: NetworkServer?
     /// Set when a listing fails or comes back empty for long enough to count.
     @Published private(set) var failure: String?
 
@@ -97,6 +99,7 @@ final class NetworkBrowser: NSObject, ObservableObject {
             failure = "That address is not valid."
             return
         }
+        self.server = server
         levels = [Level(name: server.displayName, url: url)]
         load(url)
     }
@@ -121,8 +124,14 @@ final class NetworkBrowser: NSObject, ObservableObject {
         if let last = levels.last { load(last.url) }
     }
 
+    /// Reads the folder on screen again.
+    func refresh() {
+        if let last = levels.last { load(last.url) }
+    }
+
     func close() {
         cancel()
+        server = nil
         levels = []
         entries = []
         failure = nil

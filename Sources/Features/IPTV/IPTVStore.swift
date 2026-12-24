@@ -199,17 +199,13 @@ final class IPTVStore: ObservableObject {
     /// Something came back to show — what the server ad waits for.
     var hasListing: Bool { !channels.isEmpty || !movies.isEmpty || !series.isEmpty }
 
-    /// Every group name in the section on screen, in the order they first
-    /// appear.
-    var groups: [String] {
-        var seen: [String] = []
-        let names: [String?] = section == .series
-            ? series.map(\.group)
-            : listed.map(\.group)
-        for group in names {
-            if let group, !group.isEmpty, !seen.contains(group) { seen.append(group) }
+    /// Every group in the section on screen, and how many are in it.
+    var groupSizes: [String: Int] {
+        var sizes: [String: Int] = [:]
+        for group in section == .series ? series.map(\.group) : listed.map(\.group) {
+            if let group, !group.isEmpty { sizes[group, default: 0] += 1 }
         }
-        return seen
+        return sizes
     }
 
     // MARK: playlists
