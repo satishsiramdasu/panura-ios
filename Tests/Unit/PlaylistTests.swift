@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import PanuraPlayer
 
@@ -122,6 +123,29 @@ final class PlaylistTests: XCTestCase {
             XCTAssertEqual(IPTVView.across(width, posters: true), 3, "\(width)")
             XCTAssertEqual(IPTVView.across(width, posters: false), 4, "\(width)")
         }
+    }
+
+    func testTheGroupsPanelIsAsTallAsItsGroups() async {
+        let few = await panelHeight(groups: 3), some = await panelHeight(groups: 14)
+        let many = await panelHeight(groups: 200)
+        XCTAssertLessThan(few, 190)
+        XCTAssertGreaterThan(some, few)
+        XCTAssertLessThan(some, 370)
+        // Scrolls, with a search under it.
+        XCTAssertGreaterThan(many, 380)
+        XCTAssertLessThan(many, 520)
+    }
+
+    private func panelHeight(groups count: Int) async -> CGFloat {
+        let groups = Dictionary(uniqueKeysWithValues: (1...count).map { ("Group \($0)", $0) })
+        let host = UIHostingController(rootView: GroupPanel(groups: groups, selection: .constant(nil)))
+        host.view.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.windows.first }.first?.addSubview(host.view)
+        defer { host.view.removeFromSuperview() }
+        // It learns the height of what is in it once that is on the screen.
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        return host.sizeThatFits(in: CGSize(width: 390, height: 800)).height
     }
 
     // MARK: adding and changing

@@ -156,6 +156,9 @@ struct FloatingPanel<Content: View>: View {
     var note: String?
     /// One step back inside the panel, for one that has steps.
     var onBack: (() -> Void)?
+    /// How tall what is under the title may get before it scrolls. A frame around
+    /// the panel would not do: that one is always as tall as it may be.
+    var limit: CGFloat = .infinity
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -181,7 +184,7 @@ struct FloatingPanel<Content: View>: View {
             .padding(.trailing, 14)
             .padding(.top, 14)
             .padding(.bottom, 10)
-            FittingScroll {
+            FittingScroll(limit: limit) {
                 VStack(spacing: 8) { content }
                     .padding(.horizontal, 14)
                     .padding(.bottom, 14)
@@ -192,6 +195,7 @@ struct FloatingPanel<Content: View>: View {
 
 /// As tall as what is in it, until there is no more room; then it scrolls.
 struct FittingScroll<Content: View>: View {
+    var limit: CGFloat = .infinity
     @State private var height: CGFloat = 10
     @ViewBuilder var content: Content
 
@@ -203,7 +207,7 @@ struct FittingScroll<Content: View>: View {
                     .onChange(of: geo.size.height) { height = $0 }
             })
         }
-        .frame(maxHeight: height)
+        .frame(maxHeight: min(height, limit))
         .scrollDismissesKeyboard(.interactively)
     }
 }

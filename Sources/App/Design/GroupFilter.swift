@@ -53,7 +53,7 @@ struct GroupPanel: View {
         let matching = matches
         let first = showsAll ? matching : Array(matching.prefix(Self.atOnce))
         VStack(spacing: 0) {
-            FloatingPanel(title: "Groups") {
+            FloatingPanel(title: "Groups", limit: (edges.size.height > 0 ? edges.size.height : 800) * 0.42) {
                 FlowLayout {
                     if query.isEmpty { pill("All", nil, selection == nil) { pick(nil) } }
                     // The one in use is always there to be seen.
@@ -76,7 +76,6 @@ struct GroupPanel: View {
                         .padding(4)
                 }
             }
-            .frame(maxHeight: (edges.size.height > 0 ? edges.size.height : 800) * 0.5)
             if groups.count > Self.searchFrom {
                 FloatingField(text: $query, prompt: "Search \(groups.count) groups")
                     .padding([.horizontal, .bottom], 14)
