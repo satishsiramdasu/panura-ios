@@ -258,6 +258,10 @@ struct WebViewContainer: UIViewRepresentable {
         /// A page that was asked for and has not begun to arrive. What comes until
         /// then is a redirect.
         private var opening: WKNavigation?
+        /// What to ask for once the redirect to it has been called off. Before that
+        /// WebKit drops it along with the redirect.
+        private var next: URLRequest?
+        private var isGoingBack = false
         /// Offscreen extraction of `#referer=` embeds; held here so it lives as
         /// long as the view.
         let embeds = EmbedExtractor()
@@ -406,7 +410,8 @@ struct WebViewContainer: UIViewRepresentable {
             for navigationAction: WKNavigationAction,
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
-            if navigationAction.targetFrame == nil, navigationAction.request.url != nil {
+            if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+                model.prepare(for: url)
                 webView.load(Self.fresh(navigationAction.request))
             }
             return nil
@@ -429,6 +434,16 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didCommit nav: WKNavigation!) {
             if nav === opening { opening = nil }
+            if loadNext(in: webView) { return }
+            if isGoingBack { model.repeatUserAgent() }
+        }
+
+        /// True when there was something to ask for.
+        private func loadNext(in webView: WKWebView) -> Bool {
+            guard let request = next else { return false }
+            next = nil
+            webView.load(request)
+            return true
         }
 
         func webView(_ webView: WKWebView, didFinish nav: WKNavigation!) {
@@ -448,8 +463,9 @@ struct WebViewContainer: UIViewRepresentable {
             didFailProvisionalNavigation nav: WKNavigation!,
             withError error: Error
         ) {
-            model.isLoading = false
             if nav === opening { opening = nil }
+            if loadNext(in: webView) { return }
+            model.isLoading = false
             webView.scrollView.refreshControl?.endRefreshing()
             showErrorPage(in: webView, error: error)
         }
@@ -593,6 +609,10 @@ struct WebViewContainer: UIViewRepresentable {
                !Self.webSchemes.contains(scheme) {
                 return .cancel
             }
+            if navigationAction.targetFrame?.isMainFrame == true {
+                isGoingBack = navigationAction.navigationType == .backForward
+                next = nil
+            }
             // Not the page sending itself on: someone asked.
             if navigationAction.navigationType != .other { model.switches = [] }
             // The one page load that was let through after the check said it was not a
@@ -671,6 +691,8 @@ struct WebViewContainer: UIViewRepresentable {
                 if let page = webView.url {
                     request.setValue(page.absoluteString, forHTTPHeaderField: "Referer")
                 }
+                // Before the load: while another page is opening it would pass for a redirect.
+                model.prepare(for: url)
                 webView.load(request)
                 return .cancel
             }
@@ -680,7 +702,7 @@ struct WebViewContainer: UIViewRepresentable {
                 // A redirect goes on asking as the site it came from did.
                 if changed, opening != nil, navigationAction.navigationType == .other,
                    navigationAction.request.httpMethod.map({ $0 == "GET" }) ?? true {
-                    webView.load(Self.fresh(navigationAction.request))
+                    next = Self.fresh(navigationAction.request)
                     return .cancel
                 }
             }

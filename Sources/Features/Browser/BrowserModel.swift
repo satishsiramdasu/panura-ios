@@ -182,6 +182,13 @@ final class BrowserModel: ObservableObject {
         return true
     }
 
+    /// A page kept for going back to was told of the change as it was left, and is
+    /// not told of the one back. The same value again would not reach it either.
+    func repeatUserAgent() {
+        webView?.customUserAgent = desktopMode ? nil : Self.desktopUA
+        webView?.customUserAgent = desktopMode ? Self.desktopUA : nil
+    }
+
     private func setBlocking(_ on: Bool) {
         guard on != blocking, let controller = webView?.configuration.userContentController else { return }
         blocking = on

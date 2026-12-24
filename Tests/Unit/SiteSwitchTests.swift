@@ -37,6 +37,9 @@ final class SiteSwitchTests: XCTestCase {
         switch request.path {
         case "/advert.js":
             return reply("window.advert = 1", "text/javascript")
+        case "/slow":
+            Thread.sleep(forTimeInterval: 3)
+            return reply("<p id=done>\(agent)</p>")
         case "/moved":
             return .init(status: 302, headers: ["Location": other + "/", "Cache-Control": "no-store"])
         // The one is for phones and the other for desktops, and each says so.
@@ -165,6 +168,20 @@ final class SiteSwitchTests: XCTestCase {
         browser.model.load("\(plain!)/moved")
         shown = try await page(on: own, in: browser)
         XCTAssertEqual(shown, desktop)
+    }
+
+    func testALinkTappedWhileAPageOpensIsFollowed() async throws {
+        SiteSettings.shared.set(.desktop, host: "localhost", to: true)
+        let browser = try await makeBrowser()
+        browser.model.load(plain.absoluteString)
+        _ = try await page(on: plain, in: browser)
+        await browser.send(to: "\(plain!)/slow")
+        try await Task.sleep(nanoseconds: 700_000_000)
+        _ = try? await browser.web.evaluateJavaScript(
+            "const a = document.createElement('a'); a.href = '\(own!)/'; document.body.append(a); a.click(); 0"
+        )
+        let shown = try await page(on: own, in: browser)
+        XCTAssertEqual(shown, Page(desktop: true, saysDesktop: true))
     }
 
     func testTwoSitesThatSendEachOtherOnStop() async throws {
