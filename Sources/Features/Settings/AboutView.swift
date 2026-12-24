@@ -251,13 +251,6 @@ struct SupportView: View {
                         icon: "envelope"
                     )
                 }
-                Link(destination: URL(string: "https://t.me/panura_player")!) {
-                    PreferenceLabel(
-                        title: "Join our Telegram",
-                        description: "Release news and help from other users",
-                        icon: "paperplane"
-                    )
-                }
             } header: {
                 Text("Get help")
             } footer: {
