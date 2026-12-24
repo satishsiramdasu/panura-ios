@@ -10,9 +10,13 @@ on:
         type: choice
         options: [macos-15, macos-15-intel]
         default: macos-15
+      only:
+        description: 'One test class, such as LocalStreamTests. Empty for all of them.'
+        type: string
+        default: ''
 
 concurrency:
-  group: ios-tests-${{ github.ref }}
+  group: ios-tests-${{ github.ref }}-${{ inputs.only }}
   cancel-in-progress: true
 
 permissions:
@@ -65,7 +69,7 @@ jobs:
           done
           exit 1
 
-      - name: Test
+      - name: Build
         run: |
           set -o pipefail
           mkdir -p build
@@ -76,9 +80,36 @@ jobs:
             -scheme PanuraPlayer \
             -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16 Pro Max" \
-            -only-testing:PanuraTests \
+            build-for-testing 2>&1 | tee build/xcodebuild.log
+
+      - name: Start the simulator
+        # Its first minutes go to setting itself up. Tests run on top of that saw
+        # a web page take 73 seconds to start and a cast give up waiting.
+        run: |
+          id=$(xcrun simctl list devices available | grep 'iPhone 16 Pro Max (' | tail -1 | grep -oE '[0-9A-F-]{36}')
+          echo "SIMULATOR=$id" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$id" -b
+          cores=$(sysctl -n hw.ncpu)
+          for n in $(seq 1 30); do
+            load=$(sysctl -n vm.loadavg | awk '{print int($2)}')
+            echo "load $load on $cores cores"
+            [ "$load" -lt "$cores" ] && break
+            sleep 10
+          done
+
+      - name: Test
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project PanuraPlayer.xcodeproj \
+            -scheme PanuraPlayer \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR" \
+            -only-testing:"PanuraTests${ONLY:+/$ONLY}" \
             -resultBundlePath build/tests.xcresult \
-            test 2>&1 | tee build/xcodebuild.log
+            test-without-building 2>&1 | tee -a build/xcodebuild.log
 
       # As annotations, which can be read without signing in.
       # The segments the cast tests built, to be played somewhere: a hosted Mac
