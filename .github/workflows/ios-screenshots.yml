@@ -54,9 +54,10 @@ concurrency:
 jobs:
   capture:
     runs-on: ${{ inputs.mac || 'macos-15' }}
-    # 35, not 60: a good run is ~16 minutes, and macOS bills at 10x. The first
-    # hang here held a runner for the full hour before anyone could see why.
-    timeout-minutes: 35
+    # The store's few pictures are ~16 minutes on Apple silicon; every page or
+    # every player card on Intel is over 25, and a run that is cut off saves
+    # none of what it took.
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v5
 
@@ -106,7 +107,7 @@ jobs:
           exit 1
 
       - name: Capture
-        timeout-minutes: 25
+        timeout-minutes: 50
         run: |
           set -o pipefail
           mkdir -p build screenshots
