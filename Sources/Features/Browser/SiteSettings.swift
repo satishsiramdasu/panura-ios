@@ -75,20 +75,32 @@ final class SiteSettings: ObservableObject {
     @Published private var overrides: [String: [String: Bool]]
 
     private init() {
-        overrides = UserDefaults.standard
+        let stored = UserDefaults.standard
             .dictionary(forKey: Self.storeKey) as? [String: [String: Bool]] ?? [:]
+        overrides = Dictionary(stored.map { (Self.site($0.key), $0.value) }) { $0.merging($1) { own, _ in own } }
     }
 
     /// The registrable-ish host a rule is keyed on.
     ///
-    /// `www.` is stripped so a site is one site, but nothing further: this is
-    /// not the manifest's hashing, and guessing at public suffixes here would
-    /// silently merge distinct hosts.
+    /// `www.` and the names of a phone twin are stripped so a site is one site,
+    /// but nothing further: this is not the manifest's hashing, and guessing at
+    /// public suffixes here would silently merge distinct hosts.
     static func key(for url: URL?) -> String? {
-        guard var host = url?.host?.lowercased(), !host.isEmpty else { return nil }
-        if host.hasPrefix("www.") { host.removeFirst(4) }
-        return host
+        guard let host = url?.host?.lowercased(), !host.isEmpty else { return nil }
+        return site(host)
     }
+
+    /// `m.youtube.com` is `youtube.com`, and `en.m.wikipedia.org` is
+    /// `en.wikipedia.org`. Asked for its desktop page the first sends the browser to
+    /// the second, which must not then be asked for its phone page.
+    private static func site(_ host: String) -> String {
+        let labels = (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host).split(separator: ".")
+        return (labels.dropLast(2).filter { !["m", "mobile", "touch"].contains($0) } + labels.suffix(2))
+            .joined(separator: ".")
+    }
+
+    /// Whether the site was given a value of its own.
+    func hasOwn(_ control: Control, host: String) -> Bool { overrides[host]?[control.rawValue] != nil }
 
     func globalValue(_ control: Control) -> Bool {
         UserDefaults.standard.object(forKey: control.globalKey) as? Bool ?? control.globalDefault

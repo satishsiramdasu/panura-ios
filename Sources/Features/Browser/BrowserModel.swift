@@ -29,7 +29,8 @@ final class BrowserModel: ObservableObject {
     @Published var faviconURL: URL?
     @Published var canGoBack = false
     @Published var canGoForward = false
-    @Published var desktopMode = false
+    /// Whether the web view asks for desktop pages at the moment.
+    private(set) var desktopMode = false
     @Published var foundVideos: [ExtractedVideo] = []
     /// Counts `clearFindings`, so a list emptied by navigation can be told from one
     /// whose last candidate was retracted or probed dead.
@@ -71,12 +72,7 @@ final class BrowserModel: ObservableObject {
         self.webView = webView
         blocking = false
         rules = []
-        // The stored default decides which UA a fresh web view starts on; the
-        // browser menu still flips a single session from under it.
-        if UserDefaults.standard.bool(forKey: "desktop_mode_default") {
-            desktopMode = true
-            webView.customUserAgent = Self.desktopUA
-        }
+        desktopMode = false
     }
 
     // MARK: navigation
@@ -84,6 +80,7 @@ final class BrowserModel: ObservableObject {
     func load(_ text: String) {
         let url = Self.normalize(text)
         clearFindings()
+        switches = []
         prepare(for: url)
         // `#referer=` names the Referer this URL must be fetched with; strip it
         // and send the header. WebKit applies it to this request only — a later
@@ -109,7 +106,12 @@ final class BrowserModel: ObservableObject {
 
     func goBack() { webView?.goBack() }
     func goForward() { webView?.goForward() }
-    func reload() { clearFindings(); webView?.reload() }
+    func reload() {
+        clearFindings()
+        switches = []
+        if let url = webView?.url { prepare(for: url) }
+        webView?.reload()
+    }
     func stop() { webView?.stopLoading() }
 
     /// Private browsing lives on `BrowserSession`, not here: Home's address
@@ -129,32 +131,40 @@ final class BrowserModel: ObservableObject {
         clearFindings()
     }
 
-    func toggleDesktopMode() { setDesktopMode(!desktopMode) }
-
-    func setDesktopMode(_ on: Bool) {
-        guard desktopMode != on else { return }
-        desktopMode = on
-        webView?.customUserAgent = on ? Self.desktopUA : nil
-        reload()
-    }
-
-    // MARK: hiding distractions
+    // MARK: what each site is set to
 
     /// Whether the web view hides distractions at the moment.
     private(set) var blocking = false
     /// The blocker's lists, kept so that each site can have them or not.
     var rules: [WKContentRuleList] = []
     private var fetching: Task<Void, Never>?
+    /// When the web view changed between phone and desktop pages, since the user
+    /// last asked for a page.
+    var switches: [Date] = []
 
     /// Sets the web view up for the site it is about to open. Before the page
     /// loads, so that nothing has to load twice.
     ///
-    /// The lists and the script stay on a web view until they are taken off it,
-    /// whatever it opens next: without this, what one site was set to was what
-    /// every site after it got.
-    func prepare(for url: URL) {
-        guard let host = SiteSettings.key(for: url) else { return }
-        setBlocking(SiteSettings.shared.value(.adBlock, host: host))
+    /// The lists, the script and the user agent stay on a web view until they are
+    /// taken off it, whatever it opens next: without this, what one site was set
+    /// to was what every site after it got.
+    ///
+    /// True when it now asks for the other kind of page, phone or desktop.
+    @discardableResult
+    func prepare(for url: URL) -> Bool {
+        guard let host = SiteSettings.key(for: url) else { return false }
+        let sites = SiteSettings.shared
+        setBlocking(sites.value(.adBlock, host: host))
+        let desktop = sites.value(.desktop, host: host)
+        guard desktop != desktopMode, let webView else { return false }
+        // Two addresses that send each other on, one with a setting of its own and
+        // one without, would do so for ever. The one without gives way.
+        switches.removeAll { $0.timeIntervalSinceNow < -60 }
+        if switches.count >= 4, !sites.hasOwn(.desktop, host: host) { return false }
+        switches.append(Date())
+        desktopMode = desktop
+        webView.customUserAgent = desktop ? Self.desktopUA : nil
+        return true
     }
 
     private func setBlocking(_ on: Bool) {

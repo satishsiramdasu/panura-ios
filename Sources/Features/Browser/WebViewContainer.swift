@@ -255,6 +255,9 @@ struct WebViewContainer: UIViewRepresentable {
         let model: BrowserModel
         /// A link let back through once, past the video-link check.
         var passOnce: URL?
+        /// A page that was asked for and has not begun to arrive. What comes until
+        /// then is a redirect.
+        private var opening: WKNavigation?
         /// Offscreen extraction of `#referer=` embeds; held here so it lives as
         /// long as the view.
         let embeds = EmbedExtractor()
@@ -404,13 +407,14 @@ struct WebViewContainer: UIViewRepresentable {
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
             if navigationAction.targetFrame == nil, navigationAction.request.url != nil {
-                webView.load(navigationAction.request)
+                webView.load(Self.fresh(navigationAction.request))
             }
             return nil
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation nav: WKNavigation!) {
             model.isLoading = true
+            opening = nav
             if nav !== errorPage { model.failedPage = nil }
             lastRouteKey = nil
             // The icon belongs to the page being left, like the findings do.
@@ -421,6 +425,10 @@ struct WebViewContainer: UIViewRepresentable {
             // without a navigation delegate, so this only ever fires for the
             // visible browser.
             embeds.reset()
+        }
+
+        func webView(_ webView: WKWebView, didCommit nav: WKNavigation!) {
+            if nav === opening { opening = nil }
         }
 
         func webView(_ webView: WKWebView, didFinish nav: WKNavigation!) {
@@ -441,6 +449,7 @@ struct WebViewContainer: UIViewRepresentable {
             withError error: Error
         ) {
             model.isLoading = false
+            if nav === opening { opening = nil }
             webView.scrollView.refreshControl?.endRefreshing()
             showErrorPage(in: webView, error: error)
         }
@@ -584,6 +593,8 @@ struct WebViewContainer: UIViewRepresentable {
                !Self.webSchemes.contains(scheme) {
                 return .cancel
             }
+            // Not the page sending itself on: someone asked.
+            if navigationAction.navigationType != .other { model.switches = [] }
             // The one page load that was let through after the check said it was not a
             // video; without this it would be stopped by the same rule again.
             if let pass = passOnce, pass == navigationAction.request.url {
@@ -619,7 +630,7 @@ struct WebViewContainer: UIViewRepresentable {
                         url: url, title: pageTitle, headers: headers, castHeaders: headers,
                         source: .network, probeState: .active
                     )
-                    let request = navigationAction.request
+                    let request = Self.fresh(navigationAction.request)
                     model.offerDirectLink(video) { [weak self, weak webView] in
                         // It was not a video after all: load it as the page it is,
                         // past the check that stopped it.
@@ -665,9 +676,22 @@ struct WebViewContainer: UIViewRepresentable {
             }
             // Every way to a page comes through here: a link, a redirect, back.
             if navigationAction.targetFrame?.isMainFrame == true, let url = navigationAction.request.url {
-                model.prepare(for: url)
+                let changed = model.prepare(for: url)
+                // A redirect goes on asking as the site it came from did.
+                if changed, opening != nil, navigationAction.navigationType == .other,
+                   navigationAction.request.httpMethod.map({ $0 == "GET" }) ?? true {
+                    webView.load(Self.fresh(navigationAction.request))
+                    return .cancel
+                }
             }
             return .allow
+        }
+
+        /// The same request, without the user agent of the site it was made on.
+        private static func fresh(_ request: URLRequest) -> URLRequest {
+            var request = request
+            request.setValue(nil, forHTTPHeaderField: "User-Agent")
+            return request
         }
 
         /// True when the two URLs differ only by fragment.

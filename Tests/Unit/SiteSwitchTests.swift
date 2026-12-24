@@ -2,31 +2,51 @@ import WebKit
 import XCTest
 @testable import PanuraPlayer
 
-/// "Hide distractions" turned off for one site is off for that one alone, in the
-/// browser's own web view. One server under two names plays the two sites.
+/// What is switched for one site is switched for that one alone, in the browser's
+/// own web view. One server under two names plays the two sites: `localhost` has
+/// settings of its own, `127.0.0.1` has none.
 @MainActor
 final class SiteSwitchTests: XCTestCase {
     private var server: StandInServer!
-    private var blocked: URL!
-    private var spared: URL!
+    private var plain: URL!
+    private var own: URL!
 
     override func setUp() async throws {
-        server = try StandInServer { request in
-            let advert = request.path == "/advert.js"
-            return .init(
-                headers: ["Content-Type": advert ? "text/javascript" : "text/html", "Cache-Control": "no-store"],
-                body: Data((advert ? "window.advert = 1" : "<script src=/advert.js></script><p id=done>").utf8)
-            )
-        }
-        blocked = try await server.start()
-        spared = URL(string: "http://localhost:\(blocked.port!)")!
+        server = try StandInServer(Self.answer)
+        plain = try await server.start()
+        own = URL(string: "http://localhost:\(plain.port!)")!
         SiteSettings.shared.reset(host: "127.0.0.1")
-        SiteSettings.shared.set(.adBlock, host: "localhost", to: false)
+        SiteSettings.shared.reset(host: "localhost")
     }
 
     override func tearDown() async throws {
+        SiteSettings.shared.reset(host: "127.0.0.1")
         SiteSettings.shared.reset(host: "localhost")
         server.stop()
+    }
+
+    /// Every page has an advert and says which browser asked for it.
+    private nonisolated static func answer(_ request: StandInServer.Request) -> StandInServer.Reply {
+        func reply(_ body: String, _ type: String = "text/html") -> StandInServer.Reply {
+            .init(headers: ["Content-Type": type, "Cache-Control": "no-store"], body: Data(body.utf8))
+        }
+        let host = request.headers["host"] ?? "", agent = request.headers["user-agent"] ?? ""
+        let port = host.split(separator: ":").last ?? ""
+        let isOwn = host.hasPrefix("localhost"), isDesktop = agent.contains("Macintosh")
+        let other = "http://\(isOwn ? "127.0.0.1" : "localhost"):\(port)"
+        switch request.path {
+        case "/advert.js":
+            return reply("window.advert = 1", "text/javascript")
+        case "/moved":
+            return .init(status: 302, headers: ["Location": other + "/", "Cache-Control": "no-store"])
+        // The one is for phones and the other for desktops, and each says so.
+        case "/bounce" where isOwn == isDesktop:
+            return .init(status: 302, headers: ["Location": other + "/bounce", "Cache-Control": "no-store"])
+        case "/hop" where isOwn == isDesktop:
+            return reply("<script>location.replace('\(other)/hop')</script>")
+        default:
+            return reply("<script src=/advert.js></script><p id=done>\(agent)</p>")
+        }
     }
 
     @MainActor private struct Browser {
@@ -44,6 +64,15 @@ final class SiteSwitchTests: XCTestCase {
             model.attach(web)
             model.rules = [rules]
         }
+
+        /// The page goes there itself, which the app hears of only as it happens.
+        func send(to url: String) async {
+            _ = try? await web.evaluateJavaScript("location.href = '\(url)'; 0")
+        }
+
+        var hidesYouTubeAdverts: Bool {
+            web.configuration.userContentController.userScripts.contains { $0.source == YouTubeAdScript.source }
+        }
     }
 
     private func makeBrowser() async throws -> Browser {
@@ -54,67 +83,141 @@ final class SiteSwitchTests: XCTestCase {
         return Browser(rules: try XCTUnwrap(list))
     }
 
-    /// Waits for the page at `site`, then says whether its advert ran.
-    private func advertRan(on site: URL, in browser: Browser) async throws -> Bool {
-        let ask = "location.host + (document.readyState == 'complete' && document.getElementById('done') ? ' ' + !!window.advert : '')"
-        let host = "\(site.host!):\(site.port!)"
+    private struct Page: Equatable {
+        var advert = false
+        /// What the site was asked for, and what the page finds itself in.
+        var desktop = false
+        var saysDesktop = false
+    }
+
+    private struct NotLoaded: Error {}
+
+    private func page(on site: URL, in browser: Browser) async throws -> Page {
+        let ask = """
+        (() => {
+          const done = document.getElementById('done');
+          if (document.readyState != 'complete' || !done) return '';
+          return [location.host, !!window.advert, done.textContent, navigator.userAgent].join('|');
+        })()
+        """
         for _ in 0..<600 {
-            let said = try? await browser.web.evaluateJavaScript(ask) as? String
-            if said == "\(host) true" { return true }
-            if said == "\(host) false" { return false }
+            let said = (try? await browser.web.evaluateJavaScript(ask) as? String)?.components(separatedBy: "|") ?? []
+            if said.count == 4, said[0] == "\(site.host!):\(site.port!)" {
+                return Page(
+                    advert: said[1] == "true",
+                    desktop: said[2].contains("Macintosh"), saysDesktop: said[3].contains("Macintosh")
+                )
+            }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
         XCTFail("\(site) did not load")
-        return false
+        throw NotLoaded()
     }
 
-    private func hidesYouTubeAdverts(_ browser: Browser) -> Bool {
-        browser.web.configuration.userContentController.userScripts.contains { $0.source == YouTubeAdScript.source }
-    }
-
-    func testTheSwitchIsForOneSite() async throws {
+    func testAdvertsAreHiddenSiteBySite() async throws {
+        SiteSettings.shared.set(.adBlock, host: "localhost", to: false)
         let browser = try await makeBrowser()
-        browser.model.load(blocked.absoluteString)
-        var ran = try await advertRan(on: blocked, in: browser)
-        XCTAssertFalse(ran)
-        XCTAssertTrue(hidesYouTubeAdverts(browser))
+        browser.model.load(plain.absoluteString)
+        var shown = try await page(on: plain, in: browser)
+        XCTAssertFalse(shown.advert)
+        XCTAssertTrue(browser.hidesYouTubeAdverts)
 
-        // The page goes there itself, which the app hears of only as it happens.
-        _ = try? await browser.web.evaluateJavaScript("location.href = '\(spared!)'; 0")
-        ran = try await advertRan(on: spared, in: browser)
-        XCTAssertTrue(ran)
-        XCTAssertFalse(hidesYouTubeAdverts(browser))
+        await browser.send(to: "\(own!)")
+        shown = try await page(on: own, in: browser)
+        XCTAssertTrue(shown.advert)
+        XCTAssertFalse(browser.hidesYouTubeAdverts)
 
-        _ = try? await browser.web.evaluateJavaScript("location.href = '\(blocked!)/next'; 0")
-        ran = try await advertRan(on: blocked, in: browser)
-        XCTAssertFalse(ran)
-        XCTAssertTrue(hidesYouTubeAdverts(browser))
+        await browser.send(to: "\(plain!)/next")
+        shown = try await page(on: plain, in: browser)
+        XCTAssertFalse(shown.advert)
+        XCTAssertTrue(browser.hidesYouTubeAdverts)
 
         browser.web.go(to: try XCTUnwrap(browser.web.backForwardList.backItem))
-        ran = try await advertRan(on: spared, in: browser)
-        XCTAssertTrue(ran)
+        shown = try await page(on: own, in: browser)
+        XCTAssertTrue(shown.advert)
         XCTAssertFalse(browser.model.blocking)
     }
 
-    func testItIsStillOffAfterStartingAgain() async throws {
+    func testDesktopPagesAreAskedForSiteBySite() async throws {
+        SiteSettings.shared.set(.desktop, host: "localhost", to: true)
+        let phone = Page(), desktop = Page(desktop: true, saysDesktop: true)
         let browser = try await makeBrowser()
-        browser.model.prepare(for: spared)
-        browser.web.load(URLRequest(url: spared))
-        let ran = try await advertRan(on: spared, in: browser)
-        XCTAssertTrue(ran)
+        browser.model.load(plain.absoluteString)
+        var shown = try await page(on: plain, in: browser)
+        XCTAssertEqual(shown, phone)
+
+        await browser.send(to: "\(own!)")
+        shown = try await page(on: own, in: browser)
+        XCTAssertEqual(shown, desktop)
+
+        await browser.send(to: "\(plain!)/next")
+        shown = try await page(on: plain, in: browser)
+        XCTAssertEqual(shown, phone)
+
+        browser.web.go(to: try XCTUnwrap(browser.web.backForwardList.backItem))
+        shown = try await page(on: own, in: browser)
+        XCTAssertEqual(shown, desktop)
+
+        // Sent on before any page arrives, as a short link does.
+        browser.model.load("\(own!)/moved")
+        shown = try await page(on: plain, in: browser)
+        XCTAssertEqual(shown, phone)
+        browser.model.load("\(plain!)/moved")
+        shown = try await page(on: own, in: browser)
+        XCTAssertEqual(shown, desktop)
     }
 
-    func testFlippingItReloadsThePage() async throws {
-        let browser = try await makeBrowser()
-        browser.model.load(blocked.absoluteString)
-        var ran = try await advertRan(on: blocked, in: browser)
-        XCTAssertFalse(ran)
-        for (on, expected) in [(false, true), (true, false)] {
+    func testTwoSitesThatSendEachOtherOnStop() async throws {
+        SiteSettings.shared.set(.desktop, host: "localhost", to: true)
+        for path in ["bounce", "hop"] {
+            let browser = try await makeBrowser()
+            browser.model.load("\(own!)/\(path)")
+            let shown = try await page(on: plain, in: browser)
+            XCTAssertTrue(shown.desktop, path)
+            // For this once: asked for again, it is itself.
             _ = try? await browser.web.evaluateJavaScript("document.getElementById('done').remove(); 0")
-            SiteSettings.shared.set(.adBlock, host: "127.0.0.1", to: on)
-            browser.model.reload()
-            ran = try await advertRan(on: blocked, in: browser)
-            XCTAssertEqual(ran, expected)
+            browser.model.load("\(plain!)/again")
+            let after = try await page(on: plain, in: browser)
+            XCTAssertFalse(after.desktop, path)
         }
+    }
+
+    func testTheyHoldAfterStartingAgain() async throws {
+        SiteSettings.shared.set(.adBlock, host: "localhost", to: false)
+        SiteSettings.shared.set(.desktop, host: "localhost", to: true)
+        let browser = try await makeBrowser()
+        browser.model.prepare(for: own)
+        browser.web.load(URLRequest(url: own))
+        let shown = try await page(on: own, in: browser)
+        XCTAssertEqual(shown, Page(advert: true, desktop: true, saysDesktop: true))
+    }
+
+    func testFlippingOneReloadsThePage() async throws {
+        let browser = try await makeBrowser()
+        browser.model.load(plain.absoluteString)
+        var shown = try await page(on: plain, in: browser)
+        XCTAssertEqual(shown, Page())
+        // More often than two sites may send each other on.
+        for on in [true, false, true, false, true, false] {
+            _ = try? await browser.web.evaluateJavaScript("document.getElementById('done').remove(); 0")
+            SiteSettings.shared.set(.adBlock, host: "127.0.0.1", to: !on)
+            SiteSettings.shared.set(.desktop, host: "127.0.0.1", to: on)
+            browser.model.reload()
+            shown = try await page(on: plain, in: browser)
+            XCTAssertEqual(shown, Page(advert: on, desktop: on, saysDesktop: on))
+        }
+    }
+
+    func testAPhoneTwinIsTheSameSite() {
+        for (address, site) in [
+            ("https://m.youtube.com/watch?v=a", "youtube.com"), ("https://www.youtube.com/", "youtube.com"),
+            ("https://en.m.wikipedia.org/wiki/A", "en.wikipedia.org"), ("https://mobile.example.co.uk", "example.co.uk"),
+            ("https://music.youtube.com", "music.youtube.com"), ("https://m.co", "m.co"),
+            ("https://www.mobile.de", "mobile.de"), ("http://192.168.1.5:8080", "192.168.1.5"),
+            ("http://localhost", "localhost"),
+        ] {
+            XCTAssertEqual(SiteSettings.key(for: URL(string: address)), site, address)
+        }
+        XCTAssertNil(SiteSettings.key(for: URL(string: "about:blank")))
     }
 }

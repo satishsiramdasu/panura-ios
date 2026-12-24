@@ -83,18 +83,16 @@ struct PageOptions: View {
         let now = sites.value(control, host: host)
         guard now != was else { return }
         switch control {
-        case .adBlock: model.reload()
-        case .desktop: model.setDesktopMode(now)
+        case .adBlock, .desktop: model.reload()
         // Cleared, so the page matches the switch.
         case .detection: if now { model.reload() } else { model.clearFindings() }
         }
     }
 
     private func reset(_ host: String) {
-        let wasBlocking = sites.value(.adBlock, host: host)
+        let before = SiteSettings.Control.allCases.map { sites.value($0, host: host) }
         sites.reset(host: host)
-        apply(.adBlock, host: host, was: wasBlocking)
-        model.setDesktopMode(sites.value(.desktop, host: host))
+        if before != SiteSettings.Control.allCases.map({ sites.value($0, host: host) }) { model.reload() }
     }
 
     // MARK: a shortcut to it
