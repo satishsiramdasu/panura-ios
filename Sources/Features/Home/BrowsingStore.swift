@@ -23,8 +23,14 @@ enum ResumeThumbnails {
         return directory.appendingPathComponent("\(name).jpg").path
     }
 
+    /// Where a frame kept earlier is now: an update can move the app's folder, and
+    /// entries hold the whole path.
+    static func current(_ path: String) -> String {
+        directory.appendingPathComponent((path as NSString).lastPathComponent).path
+    }
+
     static func remove(_ path: String?) {
-        guard let path else { return }
+        guard let path = path.map(current) else { return }
         try? FileManager.default.removeItem(atPath: path)
     }
 }

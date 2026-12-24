@@ -163,7 +163,7 @@ struct HomeView: View {
                     HomePosterCard(
                         key: entry.url,
                         title: entry.title,
-                        picture: .web(entry.poster, entry.posterAlt) ?? entry.thumbnailPath.map { .file($0) },
+                        picture: entry.picture,
                         fallback: entry.isLocal ? "film" : "link",
                         chip: entry.isUpNext ? "Next episode" : entry.timeLeftLabel,
                         progress: entry.progress,

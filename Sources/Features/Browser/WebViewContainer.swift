@@ -57,6 +57,10 @@ struct WebViewContainer: UIViewRepresentable {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
+        // Part of the blocker, so on the blocker's switch.
+        if UserDefaults.standard.object(forKey: "ad_block") as? Bool ?? true {
+            YouTubeAdScript.add(to: contentController)
+        }
         // Video sniffer, also at document start: its fetch/XHR hooks must be
         // installed before page scripts fire their requests, or MSE sites slip
         // through (their DOM only ever exposes a blob: URL). The DOM scan runs

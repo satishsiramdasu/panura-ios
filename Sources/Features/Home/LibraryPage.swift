@@ -97,7 +97,7 @@ struct LibraryPage: View {
                 title: entry.title, icon: entry.isExpired ? "safari" : "play.circle",
                 expired: entry.isExpired, busy: busy == entry.url, action: { open(entry) }
             ) {
-                ResumeThumb(entry: entry)
+                PlayedThumb(picture: entry.picture, fallback: entry.isLocal ? "film" : "link")
             } line: {
                 if let left = entry.timeLeftLabel {
                     VStack(spacing: 4) {
@@ -133,11 +133,7 @@ struct LibraryPage: View {
                 title: entry.title, icon: entry.isExpired ? "safari" : "arrow.clockwise",
                 expired: entry.isExpired, busy: busy == entry.url, action: { open(entry) }
             ) {
-                PosterThumb(
-                    url: entry.poster.flatMap(URL.init(string:)),
-                    fallback: entry.isLocal ? "film" : "globe",
-                    width: LibraryRowMetrics.width, height: LibraryRowMetrics.height, corner: 10
-                )
+                PlayedThumb(picture: entry.picture, fallback: entry.isLocal ? "film" : "globe")
             } line: {
                 Text("Watched \(Self.ago(entry.finished))")
             }
@@ -398,22 +394,21 @@ private struct LibraryRow<Thumb: View, Line: View>: View {
     }
 }
 
-/// The poster, or the frame grabbed while it played.
-private struct ResumeThumb: View {
-    let entry: ResumeEntry
-    @State private var frame: UIImage?
+/// The picture of something played, wherever there is one.
+private struct PlayedThumb: View {
+    let picture: HomePosterCard.Picture
+    let fallback: String
+    @State private var image: UIImage?
 
     var body: some View {
         PosterThumb(
-            url: entry.poster.flatMap(URL.init(string:)),
-            alternate: entry.posterAlt.flatMap(URL.init(string:)),
-            image: entry.poster == nil ? frame : nil,
-            fallback: entry.isLocal ? "film" : "link",
+            image: image, fallback: fallback,
             width: LibraryRowMetrics.width, height: LibraryRowMetrics.height, corner: 10
         )
-        .task(id: entry.thumbnailPath) {
-            guard let path = entry.thumbnailPath else { frame = nil; return }
-            frame = await Task.detached { UIImage(contentsOfFile: path) }.value
+        .task(id: picture) {
+            image = await picture.image(
+                size: CGSize(width: LibraryRowMetrics.width * 3, height: LibraryRowMetrics.height * 3)
+            )
         }
     }
 }

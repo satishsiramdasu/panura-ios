@@ -403,6 +403,11 @@ final class LocalVideosModel: ObservableObject {
         return await Self.copyOriginal(for: asset, id: localIdentifier)
     }
 
+    /// Whether Photos answers without asking the person first.
+    nonisolated static var mayRead: Bool {
+        [.authorized, .limited].contains(PHPhotoLibrary.authorizationStatus(for: .readWrite))
+    }
+
     /// Whether a video is the Photos library's: by its identifier, or by where its
     /// file is, for one watched before identifiers were kept.
     nonisolated static func isLibrary(_ item: MediaItem) -> Bool {
@@ -425,7 +430,7 @@ final class LocalVideosModel: ObservableObject {
 
     /// The newest video of that name. Cameras use a name again, so the length has
     /// to agree as well where there is one.
-    private nonisolated static func identifier(named title: String, seconds: Double) async -> String? {
+    nonisolated static func identifier(named title: String, seconds: Double) async -> String? {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         var found: String?

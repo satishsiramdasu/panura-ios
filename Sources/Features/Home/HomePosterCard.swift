@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// A video on Home: its picture, as wide as the picture is, and its name.
@@ -9,6 +10,12 @@ struct HomePosterCard: View {
         case file(String)
         /// A video in the photo library.
         case library(String)
+        /// One from before identifiers were kept: its name, and how long it runs.
+        case named(String, seconds: Double)
+        /// A video file on this phone.
+        case video(URL)
+        /// The first of these there is a picture for.
+        case first([Picture])
     }
 
     /// What it is about, to remember how wide its picture turned out.
@@ -102,7 +109,8 @@ struct HomePosterCard: View {
     }
 
     private func load() async {
-        guard let found = await fetch(), !Task.isCancelled else { return }
+        let size = CGSize(width: Self.height * 16 / 3, height: Self.height * 3)
+        guard let found = await picture?.image(size: size), !Task.isCancelled else { return }
         image = found
         guard found.size.height > 0 else { return }
         // From a film poster to a widescreen frame, and no further either way.
@@ -110,31 +118,77 @@ struct HomePosterCard: View {
         width = Self.height * ratio
         Self.widths[key] = width
     }
+}
 
-    private func fetch() async -> UIImage? {
-        switch picture {
+extension HomePosterCard.Picture {
+    /// For something played: its poster, or a picture of the video itself where it
+    /// is on this phone, or the frame the player kept.
+    static func played(
+        _ item: MediaItem, poster: String?, alternate: String?, frame: String?, seconds: Double
+    ) -> Self {
+        var pictures = [Self.web(poster, alternate)].compactMap { $0 }
+        let kept = frame.map { Self.file($0) }
+        if let id = item.photoID {
+            pictures.append(.library(id))
+        } else if LocalVideosModel.isLibrary(item) {
+            pictures.append(.named(item.title, seconds: seconds))
+        }
+        if let kept { pictures.append(kept) }
+        if item.url.isFileURL { pictures.append(.video(item.url)) }
+        return .first(pictures)
+    }
+
+    func image(size: CGSize) async -> UIImage? {
+        switch self {
         case .web(let first, let second):
             if let image = await ImageStore.shared.image(for: first) { return image }
             guard let second else { return nil }
             return await ImageStore.shared.image(for: second)
         case .file(let path):
-            return await Task.detached { UIImage(contentsOfFile: path) }.value
+            let now = ResumeThumbnails.current(path)
+            return await Task.detached { UIImage(contentsOfFile: now) }.value
         case .library(let id):
-            return await LocalVideosModel.thumbnail(
-                localIdentifier: id, size: CGSize(width: Self.height * 16 / 3, height: Self.height * 3)
-            )
-        case nil:
+            // Asking for a picture must not bring up the question of access.
+            guard LocalVideosModel.mayRead else { return nil }
+            return await LocalVideosModel.thumbnail(localIdentifier: id, size: size)
+        case .named(let title, let seconds):
+            guard LocalVideosModel.mayRead,
+                  let id = await LocalVideosModel.identifier(named: title, seconds: seconds)
+            else { return nil }
+            return await LocalVideosModel.thumbnail(localIdentifier: id, size: size)
+        case .video(let url):
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = size
+            let time = CMTime(seconds: 1, preferredTimescale: 600)
+            return (try? await generator.image(at: time).image).map { UIImage(cgImage: $0) }
+        case .first(let pictures):
+            for picture in pictures {
+                if let image = await picture.image(size: size) { return image }
+            }
             return nil
         }
     }
-}
 
-extension HomePosterCard.Picture {
     /// The address of a picture somebody else made, as the lists keep it.
     static func web(_ poster: String?, _ alternate: String?) -> Self? {
         guard let first = poster.flatMap(URL.init(string:)) else {
             return alternate.flatMap(URL.init(string:)).map { .web($0, nil) }
         }
         return .web(first, alternate.flatMap(URL.init(string:)))
+    }
+}
+
+extension ResumeEntry {
+    var picture: HomePosterCard.Picture {
+        .played(
+            mediaItem, poster: poster, alternate: posterAlt, frame: thumbnailPath, seconds: duration
+        )
+    }
+}
+
+extension WatchedEntry {
+    var picture: HomePosterCard.Picture {
+        .played(mediaItem, poster: poster, alternate: nil, frame: nil, seconds: 0)
     }
 }

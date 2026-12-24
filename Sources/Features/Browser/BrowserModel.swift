@@ -147,9 +147,11 @@ final class BrowserModel: ObservableObject {
         let controller = webView.configuration.userContentController
         guard on else {
             controller.removeAllContentRuleLists()
+            YouTubeAdScript.remove(from: controller)
             webView.reload()
             return
         }
+        YouTubeAdScript.add(to: controller)
         Task { @MainActor in
             for list in await FilterListUpdater.current() {
                 controller.add(list)
