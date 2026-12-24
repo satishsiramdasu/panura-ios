@@ -10,6 +10,7 @@ struct PanuraApp: App {
     var body: some Scene {
         WindowGroup {
             RootTabView()
+                .measuresScreen()
                 .environmentObject(CastManager.shared)
                 // One tint for every system control — switches, pickers, the
                 // text cursor — so nothing keeps iOS blue next to the amber.

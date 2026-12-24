@@ -22,6 +22,7 @@ extension EnvironmentValues {
 struct Backdrop: View {
     @ObservedObject private var look = Look.shared
     @Environment(\.backdropGlow) private var glow
+    @Environment(\.screenEdges) private var edges
 
     var body: some View {
         if look.flat {
@@ -30,7 +31,7 @@ struct Backdrop: View {
             GeometryReader { geo in
                 // Drawn for the whole window and cut to this page, so the light
                 // does not jump where a page ends and the banner begins.
-                let window = ScreenEdges.window?.bounds.size ?? geo.size
+                let window = edges.size == .zero ? geo.size : edges.size
                 // By the longer side, so a phone on its side is lit as far.
                 let reach = max(window.width, window.height, 1)
                 ZStack {
@@ -46,7 +47,7 @@ struct Backdrop: View {
                         stops: Self.light(glow, 0.17),
                         center: UnitPoint(
                             x: 33 / max(window.width, 1),
-                            y: (ScreenEdges.insets.top + 30) / max(window.height, 1)
+                            y: (edges.top + 30) / max(window.height, 1)
                         ),
                         startRadius: 0, endRadius: reach * 0.60
                     )
@@ -74,20 +75,74 @@ struct Backdrop: View {
     }
 }
 
-/// The app's window, and what it keeps clear: the notch, the home indicator.
+/// The size of the window, and what it keeps clear at its ends: the notch, the
+/// home indicator.
+///
+/// Measured by `measuresScreen` and handed down, because a view must not ask the
+/// window for this while it is being drawn: the window answers by laying itself
+/// out again, in the middle of that very drawing, and the view that asked is
+/// never told of a change again. The whole app once stood still on Home for it.
+struct ScreenEdges: Equatable {
+    var size = CGSize.zero
+    var top: CGFloat = 0
+    var bottom: CGFloat = 0
+}
+
+private struct ScreenEdgesKey: EnvironmentKey {
+    static let defaultValue = ScreenEdges()
+}
+
+extension EnvironmentValues {
+    /// Zero until the screen has been measured, on its first appearance.
+    var screenEdges: ScreenEdges {
+        get { self[ScreenEdgesKey.self] }
+        set { self[ScreenEdgesKey.self] = newValue }
+    }
+}
+
+private struct MeasuredScreen: ViewModifier {
+    @State private var edges = ScreenEdges()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.screenEdges, edges)
+            .background {
+                GeometryReader { geo in
+                    let clear = geo.safeAreaInsets
+                    let now = ScreenEdges(
+                        size: CGSize(
+                            width: geo.size.width + clear.leading + clear.trailing,
+                            height: geo.size.height + clear.top + clear.bottom
+                        ),
+                        top: clear.top, bottom: clear.bottom
+                    )
+                    Color.clear
+                        .onAppear { edges = now }
+                        .onChange(of: now) { edges = $0 }
+                }
+                // The keyboard is not an edge of the screen.
+                .ignoresSafeArea(.keyboard)
+                .accessibilityHidden(true)
+            }
+    }
+}
+
+/// The app's window, for a moment when something happened. Never while a view is
+/// being drawn: see `ScreenEdges`.
 @MainActor
-enum ScreenEdges {
-    static var window: UIWindow? {
+enum AppWindow {
+    static var current: UIWindow? {
         let windows = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
         return windows.first(where: \.isKeyWindow) ?? windows.first
     }
-
-    static var insets: UIEdgeInsets { window?.safeAreaInsets ?? .zero }
 }
 
 extension View {
+    /// For whatever fills a window of its own: the app, and the player over it.
+    func measuresScreen() -> some View { modifier(MeasuredScreen()) }
+
     /// Lies on the app's backdrop.
     func pageBackdrop() -> some View { background(Backdrop()) }
 }

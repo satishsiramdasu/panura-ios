@@ -143,7 +143,7 @@ final class KeyboardWatch: ObservableObject {
     }
 
     private func moved(to frame: CGRect, in time: Double) {
-        guard let window = ScreenEdges.window else { return }
+        guard let window = AppWindow.current else { return }
         let here = window.convert(frame, from: window.screen.coordinateSpace)
         // Off the screen, or an iPad's small one floating over the page.
         let docked = here.minY < window.bounds.height && here.maxY >= window.bounds.height - 1

@@ -17,6 +17,7 @@ struct RootTabView: View {
     @ObservedObject private var picker = CastPicker.shared
     /// When this device's videos were opened, while they are.
     @State private var videosSince: Date?
+    @Environment(\.screenEdges) private var edges
 
     /// The address bar is on these two, so they wear the private session's colour.
     private var showsPrivate: Bool {
@@ -31,7 +32,7 @@ struct RootTabView: View {
             BannerStrip()
         }
         .environment(\.playingCardShown, PlayingCardHost.isNeeded)
-        .environment(\.barFoot, AdPolicy.allowsBanner ? 0 : min(16, ScreenEdges.insets.bottom))
+        .environment(\.barFoot, AdPolicy.allowsBanner ? 0 : min(16, edges.bottom))
         .environment(\.backdropGlow, showsPrivate ? ShellMetrics.privateTint : PanuraTheme.accent)
         .pageBackdrop()
         // To the screen's edge and not the safe area's, and no taller or shorter
@@ -130,7 +131,7 @@ private struct ShellPresenters: ViewModifier {
             // The app's one player. The ad it queues on its way out is shown
             // once this is gone: one presenter cannot hold two things.
             .fullScreenCover(item: $playback.presented, onDismiss: { AdManager.shared.flushQueued() }) {
-                PlayerScreen(item: $0.item, playlist: $0.playlist)
+                PlayerScreen(item: $0.item, playlist: $0.playlist).measuresScreen()
             }
             .floatingPanel(isPresented: $shell.report) { ReportPanel(source: "menu") }
             .floatingPanel(isPresented: $shell.clearData) { ClearDataPanel() }

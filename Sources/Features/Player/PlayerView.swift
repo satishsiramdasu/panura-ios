@@ -149,6 +149,7 @@ struct PlayerView<Model: PlayerEngine>: View {
     @State private var abJump: Date?
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.screenEdges) private var edges
 
     /// The iPad's rotate, which turns the picture because the system will not
     /// turn the window. Always false on a phone - see `OrientationManager`.
@@ -783,7 +784,7 @@ struct PlayerView<Model: PlayerEngine>: View {
                 .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                topBar.padding(.top, Self.topGap).opacity(chrome)
+                topBar.padding(.top, topGap).opacity(chrome)
                 Spacer(minLength: 0)
                 bottomBar
             }
@@ -955,19 +956,12 @@ struct PlayerView<Model: PlayerEngine>: View {
         }
         // Android's: the system's own inset where there is one, 16 where the
         // screen's edge is bare.
-        .padding(.bottom, Self.windowInsets.bottom > 0 ? 0 : 16)
+        .padding(.bottom, edges.bottom > 0 ? 0 : 16)
     }
 
     /// Held sideways, or on a phone without a notch, nothing keeps the top bar
     /// off the edge of the glass once the status bar is hidden.
-    private static var topGap: CGFloat { windowInsets.top > 0 ? 0 : PlayerMetrics.edge }
-
-    private static var windowInsets: UIEdgeInsets {
-        let windows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-        return windows.first(where: \.isKeyWindow)?.safeAreaInsets ?? .zero
-    }
+    private var topGap: CGFloat { edges.top > 0 ? 0 : PlayerMetrics.edge }
 
     private var buttonRow: some View {
         HStack(spacing: 8) {
@@ -1229,7 +1223,7 @@ struct PlayerView<Model: PlayerEngine>: View {
                     Spacer()
                 }
                 .padding(.horizontal, PlayerMetrics.edge)
-                .padding(.top, Self.topGap)
+                .padding(.top, topGap)
                 .transition(.opacity)
             }
         }

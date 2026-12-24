@@ -89,7 +89,9 @@ final class StoreScreenshots: XCTestCase {
             "settings", "settings-subtitles", "settings-about", "help", "report", "clear",
         ]
         for (index, page) in pages.enumerated() {
-            shoot(String(format: "p%02d-", index + 1) + page, screen: page, settle: Settle.plain, tree: false)
+            // The first launch of a new simulator is a slow one.
+            let settle = index == 0 ? Settle.plain * 4 : Settle.plain
+            shoot(String(format: "p%02d-", index + 1) + page, screen: page, settle: settle, tree: false)
         }
         shoot("p20-web", screen: "web", settle: Settle.web, tree: false)
         shoot("p21-found", screen: "found", settle: Settle.web, tree: false)

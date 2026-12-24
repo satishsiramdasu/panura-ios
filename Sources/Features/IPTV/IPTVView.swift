@@ -8,6 +8,7 @@ struct IPTVView: View {
     @ObservedObject private var store = IPTVStore.shared
     @ObservedObject private var watching = BrowsingStore.shared
     @AppStorage("iptv_layout") private var layout: IPTVLayout = .grid
+    @Environment(\.screenEdges) private var edges
 
     @State private var query = ""
     @State private var group: String?
@@ -164,7 +165,7 @@ struct IPTVView: View {
 
     private var columns: [GridItem] {
         guard grid else { return [GridItem(.flexible())] }
-        let width = ScreenEdges.window?.bounds.width ?? 390
+        let width = edges.size.width > 0 ? edges.size.width : 390
         let across: Int
         switch width {
         case ..<420: across = 3
@@ -370,6 +371,7 @@ private struct GroupPanel: View {
     private static let atOnce = 60
 
     @Environment(\.closePanel) private var close
+    @Environment(\.screenEdges) private var edges
     @State private var query = ""
     @State private var showsAll = false
 
@@ -400,7 +402,7 @@ private struct GroupPanel: View {
                         .padding(4)
                 }
             }
-            .frame(maxHeight: (ScreenEdges.window?.bounds.height ?? 800) * 0.5)
+            .frame(maxHeight: (edges.size.height > 0 ? edges.size.height : 800) * 0.5)
             if groups.count > Self.searchFrom {
                 FloatingField(text: $query, prompt: "Search \(groups.count) groups")
                     .padding([.horizontal, .bottom], 14)
