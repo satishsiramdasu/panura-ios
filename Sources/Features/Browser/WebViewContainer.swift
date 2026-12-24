@@ -44,10 +44,6 @@ struct WebViewContainer: UIViewRepresentable {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
-        // Part of the blocker, so on the blocker's switch.
-        if UserDefaults.standard.object(forKey: "ad_block") as? Bool ?? true {
-            YouTubeAdScript.add(to: contentController)
-        }
         // Video sniffer, also at document start: its fetch/XHR hooks must be
         // installed before page scripts fire their requests, or MSE sites slip
         // through (their DOM only ever exposes a blob: URL). The DOM scan runs
@@ -198,7 +194,10 @@ struct WebViewContainer: UIViewRepresentable {
         coordinator.embeds.makeConfiguration = {
             // Same store as the visible browser: an offscreen extraction that
             // wrote cookies to disk would be a hole straight through private mode.
-            Self.makeConfiguration(handler: coordinator, privateMode: privateMode)
+            let config = Self.makeConfiguration(handler: coordinator, privateMode: privateMode)
+            // What the page it is on hides, it hides.
+            if coordinator.model.blocking { YouTubeAdScript.add(to: config.userContentController) }
+            return config
         }
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -241,24 +240,12 @@ struct WebViewContainer: UIViewRepresentable {
         // the search page. Private mode is the exception and clears `currentURL`
         // itself before it flips, because carrying a page across that boundary
         // is the one thing the boundary exists to prevent.
-        webView.load(URLRequest(url: BrowserSession.shared.lastURL ?? SearchEngine.current.home))
-
-        // Ad/tracker rule lists, then one reload so they apply to the current
-        // page. Site rules are NOT injected here — the manifest names no domains
-        // and the salt must never enter a web view. Instead each frame posts
-        // `ready` and we push back only that frame's own resolved rule (see the
-        // message handler).
-        // Off means no lists compiled and none applied — the setting is not a
-        // filter over a running blocker, it decides whether one exists.
-        if UserDefaults.standard.object(forKey: "ad_block") as? Bool ?? true {
-            Task { @MainActor in
-                let lists = await FilterListUpdater.current()
-                for list in lists {
-                    webView.configuration.userContentController.add(list)
-                }
-                webView.reload()
-            }
-        }
+        let first = BrowserSession.shared.lastURL ?? SearchEngine.current.home
+        // Site rules are NOT injected here - the manifest names no domains and the
+        // salt must never enter a web view. Instead each frame posts `ready` and we
+        // push back only that frame's own resolved rule (see the message handler).
+        model.prepare(for: first)
+        webView.load(URLRequest(url: first))
         return webView
     }
 
@@ -601,6 +588,7 @@ struct WebViewContainer: UIViewRepresentable {
             // video; without this it would be stopped by the same rule again.
             if let pass = passOnce, pass == navigationAction.request.url {
                 passOnce = nil
+                model.prepare(for: pass)
                 return .allow
             }
 
@@ -674,6 +662,10 @@ struct WebViewContainer: UIViewRepresentable {
                 }
                 webView.load(request)
                 return .cancel
+            }
+            // Every way to a page comes through here: a link, a redirect, back.
+            if navigationAction.targetFrame?.isMainFrame == true, let url = navigationAction.request.url {
+                model.prepare(for: url)
             }
             return .allow
         }

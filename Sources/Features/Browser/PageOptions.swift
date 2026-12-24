@@ -83,7 +83,7 @@ struct PageOptions: View {
         let now = sites.value(control, host: host)
         guard now != was else { return }
         switch control {
-        case .adBlock: model.applyAdBlock(now)
+        case .adBlock: model.reload()
         case .desktop: model.setDesktopMode(now)
         // Cleared, so the page matches the switch.
         case .detection: if now { model.reload() } else { model.clearFindings() }

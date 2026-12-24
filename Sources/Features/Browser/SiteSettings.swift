@@ -5,9 +5,10 @@ import SwiftUI
 ///
 /// **Why only three of them are per-site.** A setting can be per-site here only
 /// if it can be changed on a web view that is already running. Ad blocking can
-/// — rule lists are added to and removed from the live content controller, and
-/// the page is reloaded. Detection can, because it is our own code reading its
-/// own results. Desktop mode can, being a user-agent string and a reload.
+/// — rule lists are added to and removed from the live content controller as
+/// each site opens (`BrowserModel.prepare`). Detection can, because it is our
+/// own code reading its own results. Desktop mode can, being a user-agent
+/// string and a reload.
 ///
 /// Everything else the browser does — the auto-click, keeping video inline,
 /// suppressing the long-press menu — is a WebKit *user script*, and those are

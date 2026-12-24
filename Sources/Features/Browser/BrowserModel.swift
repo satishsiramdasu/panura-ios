@@ -69,6 +69,8 @@ final class BrowserModel: ObservableObject {
 
     func attach(_ webView: WKWebView) {
         self.webView = webView
+        blocking = false
+        rules = []
         // The stored default decides which UA a fresh web view starts on; the
         // browser menu still flips a single session from under it.
         if UserDefaults.standard.bool(forKey: "desktop_mode_default") {
@@ -82,6 +84,7 @@ final class BrowserModel: ObservableObject {
     func load(_ text: String) {
         let url = Self.normalize(text)
         clearFindings()
+        prepare(for: url)
         // `#referer=` names the Referer this URL must be fetched with; strip it
         // and send the header. WebKit applies it to this request only — a later
         // in-page navigation carries the page's own referer, same as Android.
@@ -135,27 +138,49 @@ final class BrowserModel: ObservableObject {
         reload()
     }
 
-    /// Turns ad blocking on or off for the page that is open.
+    // MARK: hiding distractions
+
+    /// Whether the web view hides distractions at the moment.
+    private(set) var blocking = false
+    /// The blocker's lists, kept so that each site can have them or not.
+    var rules: [WKContentRuleList] = []
+    private var fetching: Task<Void, Never>?
+
+    /// Sets the web view up for the site it is about to open. Before the page
+    /// loads, so that nothing has to load twice.
     ///
-    /// Rule lists can be added to and removed from a live content controller,
-    /// which is the whole reason this one setting can be per-site while the
-    /// script-based ones cannot — see `SiteSettings`. The reload is not
-    /// optional: rules are applied as resources are requested, so a page that
-    /// has already loaded is unaffected until it asks again.
-    func applyAdBlock(_ on: Bool) {
-        guard let webView else { return }
-        let controller = webView.configuration.userContentController
+    /// The lists and the script stay on a web view until they are taken off it,
+    /// whatever it opens next: without this, what one site was set to was what
+    /// every site after it got.
+    func prepare(for url: URL) {
+        guard let host = SiteSettings.key(for: url) else { return }
+        setBlocking(SiteSettings.shared.value(.adBlock, host: host))
+    }
+
+    private func setBlocking(_ on: Bool) {
+        guard on != blocking, let controller = webView?.configuration.userContentController else { return }
+        blocking = on
         guard on else {
             controller.removeAllContentRuleLists()
             YouTubeAdScript.remove(from: controller)
-            webView.reload()
             return
         }
         YouTubeAdScript.add(to: controller)
-        Task { @MainActor in
-            for list in await FilterListUpdater.current() {
-                controller.add(list)
-            }
+        for list in rules { controller.add(list) }
+        if rules.isEmpty { fetchRules() }
+    }
+
+    /// Only once a site wants them: off means no lists compiled at all.
+    private func fetchRules() {
+        guard fetching == nil else { return }
+        fetching = Task { @MainActor [weak self] in
+            let lists = await FilterListUpdater.current()
+            guard let self else { return }
+            fetching = nil
+            rules = lists
+            guard blocking, !lists.isEmpty, let webView else { return }
+            for list in lists { webView.configuration.userContentController.add(list) }
+            // The page that is open loaded without them.
             webView.reload()
         }
     }
