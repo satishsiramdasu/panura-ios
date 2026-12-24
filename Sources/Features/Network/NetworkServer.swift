@@ -2,17 +2,16 @@ import Foundation
 
 /// A server on somebody's own network, as they described it.
 ///
-/// One record for SMB, FTP and SFTP, because the only thing that differs
-/// between them is the scheme in the URL — libVLC browses and plays all three
-/// through the same call. Splitting them into three screens would be three
-/// copies of one form.
+/// One record for every kind, because the only thing that differs between them
+/// is the scheme in the URL — libVLC browses and plays them all through the same
+/// call. Splitting them into a screen each would be four copies of one form.
 ///
 /// **SMB is listed first on purpose.** A home NAS in 2026 speaks SMB; FTP is
 /// what a router or an old media box offers. People arrive here wanting the
 /// first one and would have to be told the second exists.
 struct NetworkServer: Codable, Identifiable, Hashable {
     enum Scheme: String, Codable, CaseIterable, Identifiable {
-        case smb, sftp, ftp
+        case smb, sftp, ftp, nfs
 
         var id: String { rawValue }
 
@@ -21,6 +20,7 @@ struct NetworkServer: Codable, Identifiable, Hashable {
             case .smb: return "SMB"
             case .sftp: return "SFTP"
             case .ftp: return "FTP"
+            case .nfs: return "NFS"
             }
         }
 
@@ -29,6 +29,7 @@ struct NetworkServer: Codable, Identifiable, Hashable {
             case .smb: return "Windows share or NAS"
             case .sftp: return "SSH file transfer"
             case .ftp: return "Plain FTP"
+            case .nfs: return "A folder a NAS or Linux machine exports"
             }
         }
 
@@ -39,8 +40,12 @@ struct NetworkServer: Codable, Identifiable, Hashable {
             case .smb: return 445
             case .sftp: return 22
             case .ftp: return 21
+            case .nfs: return 2049
             }
         }
+
+        /// NFS asks for nobody's name: it goes by the address of the device.
+        var signsIn: Bool { self != .nfs }
     }
 
     var id: UUID = UUID()
@@ -87,7 +92,7 @@ struct NetworkServer: Codable, Identifiable, Hashable {
     /// `/` in it does not rewrite the host.
     func url(password: String, path overridePath: String? = nil) -> URL? {
         var text = scheme.rawValue + "://"
-        if !user.isEmpty {
+        if scheme.signsIn, !user.isEmpty {
             text += Self.escape(user)
             if !password.isEmpty { text += ":" + Self.escape(password) }
             text += "@"

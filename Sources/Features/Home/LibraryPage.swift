@@ -150,7 +150,7 @@ struct LibraryPage: View {
         ForEach(entries) { entry in
             let local = entry.isLocal == true
             LibraryRow(
-                title: entry.title, icon: local ? "play.circle" : "globe",
+                title: entry.title, icon: local || entry.stream != nil ? "play.circle" : "globe",
                 busy: busy == entry.url, action: { open(entry) }
             ) {
                 if local {
@@ -159,7 +159,7 @@ struct LibraryPage: View {
                     PosterThumb(
                         url: entry.poster.flatMap(URL.init(string:)),
                         alternate: entry.posterAlt.flatMap(URL.init(string:)),
-                        fallback: "globe",
+                        fallback: entry.stream == nil ? "globe" : "film",
                         width: LibraryRowMetrics.width, height: LibraryRowMetrics.height, corner: 10
                     )
                 }
@@ -231,6 +231,10 @@ struct LibraryPage: View {
     /// library video's file is asked for now, as Photos may not have had it when
     /// it was saved.
     private func open(_ entry: SiteEntry) {
+        if let film = entry.stream {
+            PlaybackSession.shared.play(film)
+            return
+        }
         guard entry.isLocal == true else {
             shell.browse(entry.url)
             return
@@ -318,7 +322,7 @@ struct LibraryPage: View {
         case .later:
             EmptyNote(
                 icon: "clock", title: "Nothing saved yet",
-                text: "Tap the clock beside a found video, or hold a video on this device, and it waits here."
+                text: "Tap the clock beside a found video, or hold a film in a playlist or a video on this device, and it waits here."
             )
         }
     }

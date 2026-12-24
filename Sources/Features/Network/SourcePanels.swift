@@ -3,11 +3,12 @@ import SwiftUI
 /// The small print under a panel's fields.
 private struct PanelNote: View {
     let text: String
+    var tint = PanuraTheme.onSurfaceVariant
 
     var body: some View {
         Text(text)
             .font(.caption)
-            .foregroundStyle(PanuraTheme.onSurfaceVariant)
+            .foregroundStyle(tint)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 4)
@@ -52,12 +53,23 @@ struct ServerFields: View {
                 label: "Port", text: port, prompt: "Blank for \(server.scheme.defaultPort)", keyboard: .numberPad
             )
             PanelField(
-                label: server.scheme == .smb ? "Share or folder" : "Folder to start in",
-                text: $server.path, prompt: "/"
+                label: place, text: $server.path, prompt: server.scheme == .nfs ? "/volume1/video" : "/"
             )
-            PanelField(label: "Username", text: $server.user, prompt: "Blank for a guest", content: .username)
-            PanelField(label: "Password", text: $password, secure: true, content: .password)
-            PanelNote(text: "The password is kept in the iOS keychain on this device.")
+            if server.scheme.signsIn {
+                PanelField(label: "Username", text: $server.user, prompt: "Blank for a guest", content: .username)
+                PanelField(label: "Password", text: $password, secure: true, content: .password)
+                PanelNote(text: "The password is kept in the iOS keychain on this device.")
+            } else {
+                PanelNote(text: "NFS has no password: the server decides by this device's address. It may need \"non-privileged ports\" allowed in its NFS settings.")
+            }
+        }
+    }
+
+    private var place: String {
+        switch server.scheme {
+        case .smb: return "Share or folder"
+        case .nfs: return "Export path"
+        case .sftp, .ftp: return "Folder to start in"
         }
     }
 
@@ -81,8 +93,16 @@ struct AddSourcePanel: View {
     @State private var server: NetworkServer?
     @State private var playlist: IPTVSource?
     @State private var password = ""
+    /// The new playlist being tried, and what was wrong with it.
+    @State private var trying: Task<Void, Never>?
+    @State private var problem: String?
 
     var body: some View {
+        content.onDisappear { trying?.cancel() }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if server != nil {
             FloatingPanel(title: "\(server?.scheme.label ?? "") server", note: server?.scheme.detail, onBack: back) {
                 ServerFields(server: bound($server, NetworkServer()), password: $password)
@@ -95,10 +115,12 @@ struct AddSourcePanel: View {
         } else if playlist != nil {
             FloatingPanel(title: "\(playlist?.kind.label ?? "") playlist", note: playlist?.kind.detail, onBack: back) {
                 PlaylistFields(source: bound($playlist, IPTVSource()), password: $password)
-                PanelButton(text: "Save", enabled: playlist?.isComplete == true) {
-                    if let playlist { IPTVStore.shared.save(playlist, password: password) }
-                    close(nil)
-                }
+                    .disabled(trying != nil)
+                if let problem { PanelNote(text: problem, tint: PanuraTheme.error) }
+                PanelButton(
+                    text: trying == nil ? "Save" : "Checking…",
+                    enabled: playlist?.isComplete == true && trying == nil, busy: trying != nil, action: tryPlaylist
+                )
                 .padding(.top, 4)
             }
         } else {
@@ -135,6 +157,7 @@ struct AddSourcePanel: View {
         PanelAction(text: "SMB", icon: "folder", note: "A Windows share or a NAS") { add(.smb) }
         PanelAction(text: "FTP", icon: "folder", note: "A router or a media box") { add(.ftp) }
         PanelAction(text: "SFTP", icon: "folder", note: "SSH file transfer") { add(.sftp) }
+        PanelAction(text: "NFS", icon: "folder", note: "A NAS or a Linux export") { add(.nfs) }
     }
 
     private func heading(_ text: String) -> some View {
@@ -150,7 +173,25 @@ struct AddSourcePanel: View {
         Binding(get: { value.wrappedValue ?? empty }, set: { value.wrappedValue = $0 })
     }
 
+    /// Asked before it is saved: a card on Home that cannot open is one more
+    /// thing to work out how to remove.
+    private func tryPlaylist() {
+        guard let playlist, trying == nil else { return }
+        Keyboard.dismiss()
+        problem = nil
+        trying = Task {
+            let found = await IPTVStore.shared.add(playlist, password: password)
+            guard !Task.isCancelled else { return }
+            trying = nil
+            problem = found
+            if found == nil { close(nil) }
+        }
+    }
+
     private func back() {
+        trying?.cancel()
+        trying = nil
+        problem = nil
         server = nil
         playlist = nil
         password = ""
@@ -278,9 +319,9 @@ struct SourceOptions: View {
     private func save() {
         if isPlaylist {
             iptv.save(playlist, password: password)
-            // Open right now: what is listed came from the old address.
+            // Open right now: fetched again if it is another list from now on.
             if iptv.open?.id == playlist.id {
-                Task { await iptv.load(playlist, force: true) }
+                Task { await iptv.load(playlist) }
             }
         } else {
             let changed = server

@@ -201,11 +201,7 @@ final class IPTVStore: ObservableObject {
 
     /// Every group in the section on screen, and how many are in it.
     var groupSizes: [String: Int] {
-        var sizes: [String: Int] = [:]
-        for group in section == .series ? series.map(\.group) : listed.map(\.group) {
-            if let group, !group.isEmpty { sizes[group, default: 0] += 1 }
-        }
-        return sizes
+        M3UPlaylist.sizes(section == .series ? series.map(\.group) : listed.map(\.group))
     }
 
     // MARK: playlists
@@ -224,8 +220,44 @@ final class IPTVStore: ObservableObject {
     }
 
     func save(_ source: IPTVSource, password: String) {
+        if var old = sources.first(where: { $0.id == source.id }) {
+            let samePassword = self.password(for: old) == password
+            old.name = source.name
+            // Another address or sign-in is another catalogue: the copies here
+            // are of the old one.
+            if old != source || !samePassword { forgetLists(of: source) }
+        }
+        if open?.id == source.id { open = source }
         Keychain.set(password, for: source.credentialKey)
         save(source)
+    }
+
+    /// Saves a new playlist once it has been seen to work, and otherwise says
+    /// what is wrong with it. What came back is kept, for opening it.
+    func add(_ source: IPTVSource, password: String) async -> String? {
+        do {
+            let listing = try await Self.fetch(source, password: password)
+            // Nobody is waiting for it any more.
+            guard !Task.isCancelled else { return nil }
+            save(source, password: password)
+            ServerRefresh.stampIfFirst(source.id)
+            Self.writeCache(source, text: listing.text)
+            return nil
+        } catch {
+            return Self.words(for: error)
+        }
+    }
+
+    private func forgetLists(of source: IPTVSource) {
+        for section in Section.allCases {
+            try? FileManager.default.removeItem(at: Self.cacheURL(source, section: section))
+        }
+        guard open?.id == source.id else { return }
+        channels = []
+        movies = []
+        series = []
+        fetchedAt = nil
+        account = nil
     }
 
     func remove(_ source: IPTVSource) {
@@ -294,15 +326,15 @@ final class IPTVStore: ObservableObject {
             break
         }
 
-        if wanted == .movies, let cached = Self.readCache(source, section: .movies),
-           Date().timeIntervalSince(cached.at) < Self.freshness {
+        failure = nil
+        if wanted == .movies, let cached = Self.readCache(source, section: .movies) {
             movies = StreamModel.parse(cached.text, base: cached.base)
-            return
+            if Date().timeIntervalSince(cached.at) < Self.freshness { return }
+            // Old but usable: shown while the new list comes.
         }
 
         isLoading = true
         defer { isLoading = false }
-        failure = nil
 
         let password = password(for: source)
         do {
@@ -310,16 +342,18 @@ final class IPTVStore: ObservableObject {
                 let found = try await XtreamClient.movies(
                     host: source.host, username: source.username, password: password
                 )
-                movies = found
                 Self.writeCache(source, section: .movies, text: XtreamClient.m3u(found))
+                // Closed meanwhile, or another one opened.
+                if open?.id == source.id { movies = found }
             } else {
-                series = try await XtreamClient.series(
+                let found = try await XtreamClient.series(
                     host: source.host, username: source.username, password: password
                 )
+                if open?.id == source.id { series = found }
             }
         } catch {
-            failure = (error as? LocalizedError)?.errorDescription
-                ?? "Could not load that list."
+            guard open?.id == source.id, wanted == .movies ? movies.isEmpty : series.isEmpty else { return }
+            failure = Self.words(for: error)
         }
     }
 
@@ -357,80 +391,79 @@ final class IPTVStore: ObservableObject {
         isLoading = true
         defer { isLoading = false }
 
+        do {
+            let listing = try await Self.fetch(source, password: password(for: source))
+            // Starts the 24-hour clock on the first successful load and never
+            // touches it again — see `ServerRefresh.stampIfFirst`, and note that
+            // this method refreshes on its own every three hours.
+            ServerRefresh.stampIfFirst(source.id)
+            Self.writeCache(source, text: listing.text)
+            // Closed meanwhile, or another one opened.
+            guard open?.id == source.id else { return }
+            channels = listing.channels
+            account = listing.account
+            fetchedAt = Date()
+        } catch {
+            // Only when there is nothing on screen. A refresh that fails over a
+            // list already showing should leave the list alone.
+            if open?.id == source.id, channels.isEmpty { failure = Self.words(for: error) }
+        }
+    }
+
+    /// What a server gave: its channels, and the same as text to keep.
+    private struct Listing {
+        let channels: [M3UChannel]
+        let account: XtreamClient.Account?
+        let text: String
+    }
+
+    private struct Unusable: LocalizedError {
+        let errorDescription: String?
+    }
+
+    /// The channels, by either way in.
+    ///
+    /// A panel's answer is kept as an M3U so both kinds of account share one
+    /// cache format and one way back out of it — and so the cache is a file
+    /// somebody can open and read if a channel ever goes missing.
+    private static func fetch(_ source: IPTVSource, password: String) async throws -> Listing {
         if source.kind.usesXtream {
-            await signIn(source)
-            return
+            let result = try await XtreamClient.load(
+                host: source.host, username: source.username, password: password
+            )
+            return Listing(
+                channels: result.channels, account: result.account, text: XtreamClient.m3u(result.channels)
+            )
         }
-
-        guard let url = source.url else {
-            failure = "That address is not valid."
-            return
+        guard let url = source.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+            throw Unusable(errorDescription: "That address is not valid. It should start with http:// or https://")
         }
-
         var request = URLRequest(url: url)
         // Generous: these files are large and the servers behind them are not
         // always quick.
         request.timeoutInterval = 30
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse
-        else {
-            if channels.isEmpty { failure = "Could not reach that playlist." }
-            return
+        let data: Data
+        do {
+            data = try await XtreamClient.body(of: request)
+        } catch XtreamClient.Failure.refused {
+            // The subscription, not the address.
+            throw Unusable(errorDescription: "The provider refused that playlist. The account may have expired.")
         }
-        guard (200..<300).contains(http.statusCode) else {
-            // 401 and 403 are the common ones and they mean something specific:
-            // the subscription, not the address.
-            if channels.isEmpty {
-                failure = http.statusCode == 401 || http.statusCode == 403
-                    ? "The provider refused that playlist. The account may have expired."
-                    : "The provider answered with an error (\(http.statusCode))."
-            }
-            return
-        }
-
         let text = String(decoding: data, as: UTF8.self)
-        let parsed = StreamModel.parse(text, base: url)
-        guard !parsed.isEmpty else {
-            if channels.isEmpty {
-                failure = "That address did not contain a channel list."
-            }
-            return
+        let channels = StreamModel.parse(text, base: url)
+        // Any line of text would do as an address, a web page's too. Without a
+        // single name in it, a list at least starts like one.
+        let start = text.prefix(8).lowercased()
+        guard !channels.isEmpty,
+              text.contains("#EXTINF") || start.hasPrefix("#extm3u") || start.hasPrefix("http")
+        else {
+            throw Unusable(errorDescription: "That address answered, but there was no channel list in it.")
         }
-
-        channels = parsed
-        fetchedAt = Date()
-        // Starts the 24-hour clock on the first successful load and never
-        // touches it again — see `ServerRefresh.stampIfFirst`, and note that
-        // this method refreshes on its own every three hours.
-        ServerRefresh.stampIfFirst(source.id)
-        Self.writeCache(source, text: text)
+        return Listing(channels: channels, account: nil, text: text)
     }
 
-    /// The Xtream path: two JSON calls instead of a download.
-    ///
-    /// The result is cached as an M3U so both kinds of account share one cache
-    /// format and one way back out of it — and so the cache is a file somebody
-    /// can open and read if a channel ever goes missing.
-    private func signIn(_ source: IPTVSource) async {
-        do {
-            let result = try await XtreamClient.load(
-                host: source.host,
-                username: source.username,
-                password: password(for: source)
-            )
-            channels = result.channels
-            account = result.account
-            fetchedAt = Date()
-            ServerRefresh.stampIfFirst(source.id)
-            Self.writeCache(source, text: XtreamClient.m3u(result.channels))
-        } catch {
-            // Only when there is nothing on screen. A refresh that fails over a
-            // list already showing should leave the list alone.
-            if channels.isEmpty {
-                failure = (error as? LocalizedError)?.errorDescription
-                    ?? "Could not sign in to that server."
-            }
-        }
+    private static func words(for error: Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? "Could not load that list."
     }
 
     // MARK: cache
@@ -464,7 +497,7 @@ final class IPTVStore: ObservableObject {
         return Cached(text: text, base: base, at: at ?? .distantPast)
     }
 
-    private static func writeCache(
+    static func writeCache(
         _ source: IPTVSource, section: Section = .live, text: String
     ) {
         try? text.write(to: cacheURL(source, section: section), atomically: true, encoding: .utf8)

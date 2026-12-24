@@ -1,0 +1,231 @@
+import XCTest
+@testable import PanuraPlayer
+
+/// Playlists and file servers: what is read off them, and what is kept.
+@MainActor
+final class PlaylistTests: XCTestCase {
+    private let store = IPTVStore.shared
+    private var server: StandInServer!
+    private var address = ""
+    private let asked = Asked()
+
+    override func setUp() async throws {
+        let asked = self.asked
+        server = try StandInServer { request in
+            asked.note(request.path)
+            return Self.answer(request.path)
+        }
+        address = try await server.start().absoluteString
+    }
+
+    override func tearDown() async throws {
+        store.close()
+        store.sources.filter { $0.name == "Test" }.forEach(store.remove)
+        BrowsingStore.shared.watchLater.filter { $0.isStream == true }
+            .forEach { BrowsingStore.shared.removeWatchLater(url: $0.url) }
+        server.stop()
+    }
+
+    private final class Asked: @unchecked Sendable {
+        private let lock = NSLock()
+        private var paths: [String] = []
+        func note(_ path: String) { lock.withLock { paths.append(path) } }
+        var all: [String] { lock.withLock { paths } }
+    }
+
+    /// A panel, as loose with its types as the real ones, and a few other addresses.
+    private nonisolated static func answer(_ path: String) -> StandInServer.Reply {
+        func reply(_ text: String) -> StandInServer.Reply { .init(body: Data(text.utf8)) }
+        if path.contains("get_live_categories") {
+            return reply(#"[{"category_id":"1","category_name":"News"},{"category_id":2,"category_name":"Sports, live"}]"#)
+        }
+        if path.contains("get_live_streams") {
+            return reply(#"[{"stream_id":10,"name":"One","category_id":1},{"stream_id":"11","name":"Two","category_id":"1"},{"stream_id":12,"name":"Three, too","category_id":"2"}]"#)
+        }
+        if path.contains("get_vod_categories") {
+            return reply(#"[{"category_id":"7","category_name":"Drama"},{"category_id":"8","category_name":"Comedy"}]"#)
+        }
+        if path.contains("get_vod_streams") {
+            return reply(#"[{"stream_id":20,"name":"Crouching Tiger, Hidden Dragon","category_id":"7","container_extension":"mkv"},{"stream_id":21,"name":"Funny","category_id":8}]"#)
+        }
+        if path.contains("player_api.php") {
+            return reply(#"{"user_info":{"auth":\#(path.contains("username=nobody") ? 0 : 1),"status":"Active"}}"#)
+        }
+        if path == "/list.m3u" {
+            return reply("#EXTM3U\n#EXTINF:-1 group-title=\"A\",One\nhttp://example.com/1.ts\n")
+        }
+        return reply("<!DOCTYPE html>\n<html><body>Sign in</body></html>")
+    }
+
+    private func panel(_ user: String = "somebody") -> IPTVSource {
+        var source = IPTVSource()
+        source.name = "Test"
+        source.host = address
+        source.username = user
+        return source
+    }
+
+    private func list(_ path: String) -> IPTVSource {
+        var source = IPTVSource()
+        source.name = "Test"
+        source.kind = .m3u
+        source.address = path
+        return source
+    }
+
+    // MARK: groups
+
+    func testTheGroupsOfAPanelComeBackFromTheCopyToo() async {
+        let source = panel()
+        let problem = await store.add(source, password: "")
+        XCTAssertNil(problem)
+        let before = asked.all.count
+
+        for visit in 1...2 {
+            await store.load(source)
+            XCTAssertEqual(store.groupSizes, ["News": 2, "Sports, live": 1], "visit \(visit)")
+            XCTAssertEqual(store.channels.map(\.name), ["One", "Two", "Three, too"], "visit \(visit)")
+            await store.loadSection(.movies)
+            XCTAssertEqual(store.groupSizes, ["Drama": 1, "Comedy": 1], "visit \(visit)")
+            XCTAssertEqual(store.movies.first?.name, "Crouching Tiger, Hidden Dragon", "visit \(visit)")
+            store.close()
+        }
+        // The channels came with the adding, and the films once: two calls.
+        XCTAssertEqual(asked.all.count - before, 2, asked.all.suffix(6).joined(separator: "\n"))
+    }
+
+    func testNamesAndGroupsMayHoldCommas() {
+        let channels = StreamModel.parse(
+            """
+            #EXTM3U
+            #EXTINF:-1 tvg-logo="http://a.example/1,2.png" group-title="News, Sport",Channel 1
+            http://example.com/1.ts
+            #EXTINF:7200 GROUP-TITLE="Films",The Good, the Bad and the Ugly
+            http://example.com/2.mp4
+            #EXTINF:-1,group-title="Kids",Channel 3
+            http://example.com/3.ts
+            #EXTINF:-1 tvg-name="5" TV",Channel 4
+            http://example.com/4.ts
+            http://example.com/5.ts
+            """,
+            base: URL(string: "http://example.com/list.m3u")!
+        )
+        XCTAssertEqual(
+            channels.map(\.name),
+            ["Channel 1", "The Good, the Bad and the Ugly", "Channel 3", "Channel 4", "5.ts"]
+        )
+        XCTAssertEqual(channels.map(\.group), ["News, Sport", "Films", "Kids", nil, nil])
+    }
+
+    // MARK: adding and changing
+
+    func testAPlaylistThatDoesNotOpenIsNotSaved() async {
+        let count = store.sources.count
+        for (source, words) in [
+            (panel("nobody"), "The server rejected that username or password."),
+            (list(address + "/login"), "That address answered, but there was no channel list in it."),
+            (list("http://127.0.0.1:9/list.m3u"),
+             "Nothing answered at that address. Check the port, and that the server is running."),
+            (list("list.m3u"), "That address is not valid. It should start with http:// or https://"),
+        ] {
+            let problem = await store.add(source, password: "")
+            XCTAssertEqual(problem, words)
+        }
+        XCTAssertEqual(store.sources.count, count)
+
+        let problem = await store.add(list(address + "/list.m3u"), password: "")
+        XCTAssertNil(problem)
+        XCTAssertEqual(store.sources.count, count + 1)
+    }
+
+    func testAnotherSignInForgetsTheOldList() async {
+        var source = panel()
+        _ = await store.add(source, password: "")
+        await store.load(source)
+        let calls = asked.all.count
+
+        store.save(source, password: "")
+        await store.load(source)
+        XCTAssertEqual(store.channels.count, 3)
+        XCTAssertEqual(asked.all.count, calls, "the same playlist was fetched again")
+
+        source.username = "else"
+        store.save(source, password: "")
+        XCTAssertEqual(store.open?.username, "else")
+        XCTAssertTrue(store.channels.isEmpty)
+        await store.load(source)
+        XCTAssertEqual(store.channels.count, 3)
+        XCTAssertTrue(asked.all.last?.contains("username=else") == true)
+    }
+
+    // MARK: watch later
+
+    func testAFilmOfAPlaylistWaitsAsAFilm() throws {
+        let library = BrowsingStore.shared
+        let film = MediaItem(
+            title: "Funny", url: URL(string: "http://example.com/movie/a/b/21.mp4")!,
+            thumbnailURL: URL(string: "http://example.com/21.jpg")
+        )
+        library.toggleWatchLater(film)
+        let kept = try XCTUnwrap(library.watchLater.first { $0.url == film.url.absoluteString }?.stream)
+        XCTAssertEqual(kept.url, film.url)
+        XCTAssertEqual(kept.title, "Funny")
+        XCTAssertEqual(kept.thumbnailURL, film.thumbnailURL)
+        library.toggleWatchLater(film)
+        XCTAssertFalse(library.isWatchLater(film.url.absoluteString))
+
+        // One from before: a page to look for the video on.
+        let old = try JSONDecoder().decode(
+            SiteEntry.self,
+            from: Data(#"{"url":"https://example.com/film","title":"Film","visits":1,"lastVisit":0}"#.utf8)
+        )
+        XCTAssertNil(old.stream)
+    }
+
+    // MARK: file servers
+
+    /// Tests/nfs-server.py, which the workflow starts beside the simulator.
+    func testAFolderOnAnNFSServerOpensAndPlays() async throws {
+        var nas = NetworkServer()
+        nas.scheme = .nfs
+        nas.host = "127.0.0.1"
+        nas.path = "/media"
+        // Left over from another kind: NFS has nobody to give them to.
+        nas.user = "somebody"
+        XCTAssertEqual(nas.url(password: "secret")?.absoluteString, "nfs://127.0.0.1/media/")
+
+        let browser = NetworkBrowser.shared
+        defer { browser.close() }
+        browser.open(nas, password: "")
+        await until(30) { !browser.isLoading }
+        if browser.entries.isEmpty, ProcessInfo.processInfo.environment["NFS_SERVER"] == nil {
+            throw XCTSkip("no NFS server on this Mac")
+        }
+        XCTAssertEqual(browser.entries.map(\.name), ["Films", "clip.mp4"], browser.failure ?? "")
+
+        let clip = try XCTUnwrap(browser.entries.last)
+        let item = NetworkBrowser.item(for: clip)
+        let model = VLCPlayerModel()
+        let view = model.makeVideoView()
+        view.frame = CGRect(x: 0, y: 0, width: 400, height: 225)
+        UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.windows.first }.first?.addSubview(view)
+        defer {
+            model.stop()
+            view.removeFromSuperview()
+        }
+        model.start(item: item, into: view)
+        await until(40) { model.total != "0:00" || model.failure != nil }
+        XCTAssertNil(model.failure, model.failureDetail ?? "")
+        XCTAssertEqual(model.total, "0:40")
+
+        browser.enter(try XCTUnwrap(browser.entries.first))
+        await until(30) { !browser.isLoading }
+        XCTAssertEqual(browser.entries.map(\.name), ["film.mp4"], browser.failure ?? "")
+    }
+
+    private func until(_ seconds: Double, _ done: () -> Bool) async {
+        let end = Date().addingTimeInterval(seconds)
+        while !done(), Date() < end { try? await Task.sleep(nanoseconds: 100_000_000) }
+    }
+}

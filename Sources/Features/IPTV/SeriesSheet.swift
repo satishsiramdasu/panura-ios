@@ -235,6 +235,7 @@ struct SeriesSheet: View {
                     ? Label("Mark as unwatched", systemImage: "arrow.uturn.backward")
                     : Label("Mark as watched", systemImage: "checkmark.circle")
             }
+            LaterButton(item: item(row))
         }
     }
 

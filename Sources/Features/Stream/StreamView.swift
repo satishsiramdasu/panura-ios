@@ -15,6 +15,7 @@ struct StreamView: View {
     /// Playlist search and group filter.
     @State private var query = ""
     @State private var group: String?
+    @State private var pickingGroup = false
 
     private var typed: String { urlText.trimmingCharacters(in: .whitespaces) }
 
@@ -27,6 +28,9 @@ struct StreamView: View {
             isPresented: $clearing, title: "Clear recent links?",
             text: "Only the list goes. No video is deleted.", action: "Clear"
         ) { model.clearHistory() }
+        .floatingPanel(isPresented: $pickingGroup) {
+            GroupPanel(groups: model.playlist?.groupSizes ?? [:], selection: $group)
+        }
     }
 
     private var options: [PageOption] {
@@ -175,45 +179,34 @@ struct StreamView: View {
 
     private func channels(of playlist: M3UPlaylist) -> some View {
         let shown = filteredChannels
-        let groups = playlist.groups
+        let groups = playlist.groupSizes
         return FloatingPage {
-            VStack(spacing: 4) {
-                if !groups.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            GlassChip(label: "All", selected: group == nil) { group = nil }
-                            ForEach(groups, id: \.self) { name in
-                                GlassChip(label: name, selected: group == name) {
-                                    group = group == name ? nil : name
-                                }
-                            }
+            if shown.isEmpty {
+                EmptyNote(
+                    icon: "magnifyingglass", title: "No channels found",
+                    text: group == nil ? "Try a different search." : "Try a different search or group."
+                )
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(Array(shown.enumerated()), id: \.element.id) { index, channel in
+                            channelRow(channel) { playChannel(channel, at: index) }
                         }
-                        .padding(.horizontal, 16)
+                        FloatingListEnd()
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
                 }
-                if shown.isEmpty {
-                    EmptyNote(
-                        icon: "magnifyingglass", title: "No channels found",
-                        text: query.isEmpty
-                            ? "No channels in this category." : "Try a different search or category."
-                    )
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 8) {
-                            ForEach(Array(shown.enumerated()), id: \.element.id) { index, channel in
-                                channelRow(channel) { playChannel(channel, at: index) }
-                            }
-                            FloatingListEnd()
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                    }
-                    .scrollDismissesKeyboard(.immediately)
-                }
+                .scrollDismissesKeyboard(.immediately)
+                // Another group is another list: from its top.
+                .id(group)
             }
         } bar: {
             FloatingControls(onBack: closePlaylist) {
                 FloatingField(text: $query, prompt: "Search \(playlist.channels.count) channels")
+            } end: {
+                // One group is no choice.
+                if groups.count > 1 { GroupSeat(group: $group) { pickingGroup = true } }
             }
         }
     }

@@ -49,7 +49,7 @@ enum ScreenshotMode {
     /// The page over it, for the shots that are only for looking at.
     static var place: Shell.Place? {
         switch screen {
-        case "links": return .links
+        case "links", "links-playlist": return .links
         case "saved": return .saved
         case "library": return .library(.history)
         case "settings": return .settings(nil)
@@ -71,10 +71,39 @@ enum ScreenshotMode {
         switch screen {
         case "cast": CastPicker.shared.open()
         case "address": BrowserChrome.shared.homeAddressRequest += 1
+        case "playlist", "playlist-groups", "playlist-films":
+            // Kept as if it had just been fetched, so that nothing is asked for.
+            IPTVStore.shared.save(playlist)
+            IPTVStore.writeCache(playlist, text: channels)
+            IPTVStore.writeCache(playlist, section: .movies, text: films)
+            HomeView.open(playlist)
+            if screen == "playlist-films" { await IPTVStore.shared.loadSection(.movies) }
         case "options":
             try? await Task.sleep(nanoseconds: 9_000_000_000)
             BrowserChrome.shared.openOptions()
         default: break
+        }
+    }
+
+    private static let playlist: IPTVSource = {
+        var source = IPTVSource()
+        source.id = UUID(uuidString: "5C1E0000-0000-4000-8000-000000000001")!
+        source.name = "Community TV"
+        source.host = "http://example.com"
+        source.username = "demo"
+        return source
+    }()
+
+    /// Made-up channels, in groups of every size.
+    static let channels = list(["News": 14, "Sports": 11, "Films, all day": 9, "Kids": 8, "Music": 6, "Travel": 3])
+    private static let films = list(["Drama": 12, "Comedy": 9, "Documentary": 7, "Animation": 4])
+
+    private static func list(_ groups: KeyValuePairs<String, Int>) -> String {
+        groups.reduce(into: "#EXTM3U\n") { text, group in
+            for n in 1...group.value {
+                text += "#EXTINF:-1 group-title=\"\(group.key)\",\(group.key) \(n)\n"
+                    + "http://example.com/\(text.utf8.count).ts\n"
+            }
         }
     }
 
@@ -149,6 +178,8 @@ enum ScreenshotMode {
         // Each launch says what Home it is of; the simulator keeps the last one.
         defaults.set(screen == "newcomer" || screen == "welcome", forKey: "home_newcomer")
         defaults.set(ProcessInfo.processInfo.arguments.contains("-panura-flat"), forKey: "look.flat")
+        // The playlist pages add their own; no other page is to show it.
+        defaults.removeObject(forKey: "iptv_sources")
         if screen == "welcome" { defaults.set(false, forKey: "welcome_read") }
         guard screen != "newcomer", screen != "welcome" else {
             ["home_host_visits", "home_bookmarks", "home_resume", "home_history"]

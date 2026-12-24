@@ -26,7 +26,10 @@ enum XtreamClient {
 
     enum Failure: LocalizedError {
         case badHost
-        case unreachable
+        /// Nothing answered, and why.
+        case unreachable(Error?)
+        /// It answered with an error of its own.
+        case server(Int)
         case refused
         case notXtream
 
@@ -34,13 +37,37 @@ enum XtreamClient {
             switch self {
             case .badHost:
                 return "That server address is not valid. It should look like http://example.com:8080"
-            case .unreachable:
-                return "Could not reach that server."
+            case .unreachable(let error):
+                return Self.explain(error)
+            case .server(let code):
+                return "The provider answered with an error (\(code))."
             case .refused:
                 // The single most common outcome, and it is never the address.
                 return "The server rejected that username or password."
             case .notXtream:
                 return "That address answered, but not like an Xtream or Dispatcharr server."
+            }
+        }
+
+        /// What to check, rather than what broke: "a server with the specified
+        /// hostname could not be found" is true and tells nobody what to do.
+        static func explain(_ error: Error?) -> String {
+            guard let code = (error as? URLError)?.code else { return "Could not reach that server." }
+            switch code {
+            case .cannotFindHost, .dnsLookupFailed:
+                return "Could not find that server. Check the address for a typo, and that you are online."
+            case .notConnectedToInternet:
+                // Also what iOS says of a server at home it was told to keep Panura from.
+                return "No connection. Check that you are online. For a server at home, Panura also needs Local Network in Settings."
+            case .timedOut:
+                return "That server did not answer in time. It may be busy or offline."
+            case .cannotConnectToHost, .networkConnectionLost:
+                return "Nothing answered at that address. Check the port, and that the server is running."
+            case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+                 .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid:
+                return "The secure connection failed. If your provider gave you an http:// address, use that."
+            default:
+                return "Could not reach that server."
             }
         }
     }
@@ -151,17 +178,26 @@ enum XtreamClient {
         var request = URLRequest(url: url)
         // These panels are frequently slow and frequently oversubscribed.
         request.timeoutInterval = 30
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse
-        else { throw Failure.unreachable }
-        guard (200..<300).contains(http.statusCode) else {
-            throw http.statusCode == 401 || http.statusCode == 403
-                ? Failure.refused : Failure.unreachable
-        }
+        let data = try await body(of: request)
         guard let object = try? JSONSerialization.jsonObject(with: data) else {
             throw Failure.notXtream
         }
         return object
+    }
+
+    /// What is at an address, or why it could not be had.
+    static func body(of request: URLRequest) async throws -> Data {
+        let answer: (data: Data, response: URLResponse)
+        do {
+            answer = try await URLSession.shared.data(for: request)
+        } catch {
+            throw Failure.unreachable(error)
+        }
+        let code = (answer.response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            throw code == 401 || code == 403 ? Failure.refused : Failure.server(code)
+        }
+        return answer.data
     }
 
     // MARK: loose reading

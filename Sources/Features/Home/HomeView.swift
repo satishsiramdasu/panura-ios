@@ -231,7 +231,7 @@ struct HomeView: View {
                         title: entry.title,
                         picture: entry.isLocal == true
                             ? .library(entry.url) : .web(entry.poster, entry.posterAlt),
-                        fallback: entry.isLocal == true ? "film" : "globe",
+                        fallback: entry.isLocal == true || entry.stream != nil ? "film" : "globe",
                         busy: openingLater == entry.url
                     )
                     .onTapGesture { openLater(entry) }
@@ -247,6 +247,10 @@ struct HomeView: View {
     }
 
     private func openLater(_ entry: SiteEntry) {
+        if let film = entry.stream {
+            PlaybackSession.shared.play(film)
+            return
+        }
         guard entry.isLocal == true else {
             // The page, so its stream is found again.
             Shell.shared.browse(entry.url)

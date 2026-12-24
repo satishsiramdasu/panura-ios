@@ -97,9 +97,23 @@ jobs:
             sleep 10
           done
 
+      # The simulator shares the Mac's network, so 127.0.0.1 is this one.
+      - name: Start an NFS server
+        run: |
+          mkdir -p nfs/Films
+          cp Resources/screenshot-demo.mp4 nfs/clip.mp4
+          cp Resources/screenshot-demo.mp4 nfs/Films/film.mp4
+          echo "nothing to play" > nfs/note.txt
+          sudo -b python3 Tests/nfs-server.py "$PWD/nfs" /media > nfs.log 2>&1
+          sleep 3
+          cat nfs.log
+          nc -z 127.0.0.1 111 && nc -z 127.0.0.1 2049
+
       - name: Test
         env:
           ONLY: ${{ inputs.only }}
+          # Handed on to the tests without the prefix.
+          TEST_RUNNER_NFS_SERVER: '1'
         run: |
           set -o pipefail
           xcodebuild \

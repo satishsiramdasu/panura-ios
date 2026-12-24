@@ -14,14 +14,13 @@ struct M3UPlaylist {
     let sourceURL: String
     let channels: [M3UChannel]
 
-    var groups: [String] {
-        var seen: [String] = []
-        for channel in channels {
-            if let group = channel.group, !group.isEmpty, !seen.contains(group) {
-                seen.append(group)
-            }
-        }
-        return seen
+    /// Every group, and how many are in it.
+    var groupSizes: [String: Int] { Self.sizes(channels.map(\.group)) }
+
+    static func sizes(_ groups: [String?]) -> [String: Int] {
+        var sizes: [String: Int] = [:]
+        for case let group? in groups where !group.isEmpty { sizes[group, default: 0] += 1 }
+        return sizes
     }
 }
 
@@ -43,6 +42,14 @@ final class StreamModel: ObservableObject {
 
     init() {
         history = UserDefaults.standard.stringArray(forKey: historyKey) ?? []
+        #if DEBUG
+        if ScreenshotMode.isActive, ScreenshotMode.screen == "links-playlist" {
+            let base = URL(string: "https://example.com/list.m3u")!
+            playlist = M3UPlaylist(
+                sourceURL: base.absoluteString, channels: Self.parse(ScreenshotMode.channels, base: base)
+            )
+        }
+        #endif
     }
 
     func remember(_ url: String) {
@@ -112,8 +119,7 @@ final class StreamModel: ObservableObject {
         for rawLine in text.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("#EXTINF") {
-                name = line.components(separatedBy: ",").dropFirst().joined(separator: ",")
-                    .trimmingCharacters(in: .whitespaces)
+                name = displayName(line)
                 group = attribute("group-title", in: line)
                 logo = attribute("tvg-logo", in: line)
             } else if line.hasPrefix("#") || line.isEmpty {
@@ -133,8 +139,31 @@ final class StreamModel: ObservableObject {
         return channels
     }
 
+    /// What follows the first comma outside quotes, or the last one where another
+    /// attribute follows the first: a group may be called "News, Sport", and a
+    /// film "Crouching Tiger, Hidden Dragon".
+    private static func displayName(_ line: String) -> String {
+        let text = line.utf8
+        var quoted = false
+        var commas: [String.Index] = []
+        for at in text.indices {
+            switch text[at] {
+            case UInt8(ascii: "\""): quoted.toggle()
+            case UInt8(ascii: ","): if !quoted { commas.append(at) }
+            default: break
+            }
+        }
+        // An odd quote somewhere: the whole of it is better than nothing.
+        guard let first = commas.first ?? text.firstIndex(of: UInt8(ascii: ",")) else { return "" }
+        let name = line[line.index(after: first)...]
+        let last = commas.last ?? first
+        return (name.contains("=\"") ? line[line.index(after: last)...] : name)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
     private static func attribute(_ key: String, in line: String) -> String? {
-        guard let range = line.range(of: "\(key)=\"") else { return nil }
+        guard let range = line.range(of: "\(key)=\"") ?? line.range(of: "\(key)=\"", options: .caseInsensitive)
+        else { return nil }
         let rest = line[range.upperBound...]
         guard let end = rest.firstIndex(of: "\"") else { return nil }
         let value = String(rest[..<end])

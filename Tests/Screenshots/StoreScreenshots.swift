@@ -87,18 +87,18 @@ final class StoreScreenshots: XCTestCase {
         let pages = [
             "home", "newcomer", "welcome", "address", "cast", "videos", "links", "saved", "library",
             "settings", "settings-browser", "settings-subtitles", "settings-about", "help", "report",
-            "clear",
+            "clear", "playlist", "playlist-groups", "playlist-films", "links-playlist",
         ]
         for (index, page) in pages.enumerated() {
             // The first launch of a new simulator is a slow one.
-            let settle = index == 0 ? Settle.plain * 4 : Settle.plain
+            let settle = index == 0 ? Settle.plain * 4 : page.hasPrefix("playlist") ? Settle.plain * 2 : Settle.plain
             shoot(String(format: "p%02d-", index + 1) + page, screen: page, settle: settle, tree: false)
         }
-        shoot("p20-web", screen: "web", settle: Settle.web, tree: false)
-        shoot("p21-found", screen: "found", settle: Settle.web, tree: false)
-        shoot("p22-options", screen: "options", settle: Settle.web, tree: false)
+        shoot("p30-web", screen: "web", settle: Settle.web, tree: false)
+        shoot("p31-found", screen: "found", settle: Settle.web, tree: false)
+        shoot("p32-options", screen: "options", settle: Settle.web, tree: false)
         for page in ["home", "cast", "settings", "links"] {
-            shoot("p3-flat-" + page, screen: page, settle: Settle.plain, tree: false, extra: ["-panura-flat"])
+            shoot("p4-flat-" + page, screen: page, settle: Settle.plain, tree: false, extra: ["-panura-flat"])
         }
     }
 

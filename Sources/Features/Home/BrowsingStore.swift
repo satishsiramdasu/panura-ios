@@ -57,12 +57,21 @@ struct SiteEntry: Codable, Identifiable, Hashable {
     /// case `url` is the Photos local identifier. Optional for the same reason
     /// `poster` is: entries written before this existed must still decode.
     var isLocal: Bool?
+    /// A film or an episode off a playlist: `url` is the video itself, and stays
+    /// good, where one found on a page is dead within hours.
+    var isStream: Bool?
 
     var id: String { url }
 
     var host: String {
         guard let h = URL(string: url)?.host else { return url }
         return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
+    }
+
+    /// What to play, where the entry is a video and not a page to look for one on.
+    var stream: MediaItem? {
+        guard isStream == true, let address = URL(string: url) else { return nil }
+        return MediaItem(title: title, url: address, thumbnailURL: poster.flatMap(URL.init(string:)))
     }
 
     /// Google's favicon service — same endpoint Android's home grid uses, so the
@@ -580,7 +589,8 @@ final class BrowsingStore: ObservableObject {
         title: String,
         poster: String? = nil,
         posterAlt: String? = nil,
-        isLocal: Bool = false
+        isLocal: Bool = false,
+        isStream: Bool = false
     ) {
         guard !url.isEmpty else { return }
         watchLater.removeAll { $0.url == url }
@@ -590,11 +600,24 @@ final class BrowsingStore: ObservableObject {
                 title: title.isEmpty ? url : title,
                 poster: poster,
                 posterAlt: posterAlt,
-                isLocal: isLocal ? true : nil
+                isLocal: isLocal ? true : nil,
+                isStream: isStream ? true : nil
             ),
             at: 0
         )
         persistWatchLater()
+    }
+
+    /// Sets a film or an episode of a playlist aside, or takes it off again.
+    func toggleWatchLater(_ item: MediaItem) {
+        let address = item.url.absoluteString
+        if isWatchLater(address) {
+            removeWatchLater(url: address)
+        } else {
+            addWatchLater(
+                url: address, title: item.title, poster: item.thumbnailURL?.absoluteString, isStream: true
+            )
+        }
     }
 
     func removeWatchLater(url: String) {
