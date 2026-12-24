@@ -209,12 +209,13 @@ final class SiteSwitchTests: XCTestCase {
     }
 
     func testYouTubesAddressDoesNotHoldTheDesktopPage() {
-        for (address, bare) in [
+        let expected: [(String, String?)] = [
             ("https://www.youtube.com/?app=desktop", "https://www.youtube.com/"),
             ("https://m.youtube.com/watch?app=desktop&v=a%2Bb", "https://m.youtube.com/watch?v=a%2Bb"),
             ("https://www.youtube.com/watch?v=a", nil), ("https://www.youtube.com/", nil),
             ("https://example.com/?app=desktop", nil),
-        ] {
+        ]
+        for (address, bare) in expected {
             XCTAssertEqual(BrowserModel.withoutKind(URL(string: address)!)?.absoluteString, bare, address)
         }
     }
