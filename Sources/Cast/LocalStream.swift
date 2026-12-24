@@ -184,8 +184,7 @@ final class LocalStream: @unchecked Sendable {
     /// Keyframes out of the file's own index, which reads none of the film.
     /// Nil where there is no such index to walk.
     private static func indexBounds(video: AVAssetTrack, end: CMTime) -> [CMTime]? {
-        guard video.canProvideSampleCursors, let cursor = video.makeSampleCursorAtFirstSampleInDecodeOrder()
-        else { return nil }
+        guard let cursor = video.makeSampleCursorAtFirstSampleInDecodeOrder() else { return nil }
         var bounds: [CMTime] = []
         while true {
             let time = cursor.presentationTimeStamp
@@ -194,7 +193,7 @@ final class LocalStream: @unchecked Sendable {
                 bounds.append(time)
                 // Over the frames that cannot be the next one.
                 let ahead = CMTime(seconds: wanted(bounds.count - 1) - 0.2, preferredTimescale: 90_000)
-                _ = cursor.stepByDecodeTime(ahead, wasPinned: nil)
+                _ = cursor.step(byDecodeTime: ahead, wasPinned: nil)
                 // Where that moved nothing, the step below does.
                 if cursor.presentationTimeStamp > time { continue }
             }
