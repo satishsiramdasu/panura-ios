@@ -34,7 +34,6 @@ enum PlayerMetrics {
     /// LIVE pill joins the row. The height stays 40, so the target does too.
     static let buttonWidths: [CGFloat] = [40, 36, 32, 28]
     static let button: CGFloat = 40
-    static let gap: CGFloat = 4
     static let edge: CGFloat = 8
     static let pill = Color.black.opacity(0.3)
 }
@@ -61,6 +60,75 @@ struct PlayerGlyph: View {
         PlayerIcon(name, size: PlayerMetrics.icon)
             .frame(width: width, height: PlayerMetrics.button)
             .contentShape(Rectangle())
+    }
+}
+
+/// Glass over a moving picture: dark underneath, so a white icon reads on a white
+/// scene. Apple's own from iOS 26, and one dark ground in the flat look.
+private struct VideoGlass<S: InsettableShape>: ViewModifier {
+    @ObservedObject private var look = Look.shared
+    let shape: S
+
+    init(shape: S) { self.shape = shape }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if look.flat {
+            content.background(PlayerMetrics.pill, in: shape)
+        } else if #available(iOS 26.0, *) {
+            content.glassEffect(.clear.tint(.black.opacity(0.35)).interactive(), in: shape)
+        } else {
+            content.background {
+                shape.fill(Color.black.opacity(0.40))
+                shape.fill(LinearGradient(
+                    colors: [.white.opacity(0.22), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom
+                ))
+                shape.strokeBorder(LinearGradient(
+                    colors: [.white.opacity(0.42), .white.opacity(0.10)], startPoint: .top, endPoint: .bottom
+                ), lineWidth: 1)
+            }
+        }
+    }
+}
+
+/// The ground of a button that stands in a `PlayerButtonGroup`: glass of its own,
+/// and none in the flat look, where the group has one for all of them.
+private struct GroupedGlass: ViewModifier {
+    @ObservedObject private var look = Look.shared
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if look.flat { content } else { content.videoGlass(Circle()) }
+    }
+}
+
+extension View {
+    func videoGlass<S: InsettableShape>(_ shape: S) -> some View {
+        modifier(VideoGlass(shape: shape))
+    }
+
+    func groupedGlass() -> some View { modifier(GroupedGlass()) }
+}
+
+/// Buttons that belong together: side by side, each of glass, or on one dark
+/// strip in the flat look. `ground` fades the strip.
+struct PlayerButtonGroup<Buttons: View>: View {
+    @ObservedObject private var look = Look.shared
+    let ground: Double
+    let buttons: Buttons
+
+    init(ground: Double = 1, @ViewBuilder buttons: () -> Buttons) {
+        self.ground = ground
+        self.buttons = buttons()
+    }
+
+    var body: some View {
+        if look.flat {
+            HStack(spacing: 4) { buttons }
+                .background(PlayerMetrics.pill.opacity(ground), in: Capsule())
+        } else {
+            GlassRow(spacing: 8) { buttons }
+        }
     }
 }
 

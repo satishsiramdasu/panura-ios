@@ -1,9 +1,7 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
-/// What goes inside each panel. The order inside them is Android's; what iOS
-/// has and Android does not — audio delay, subtitle colour — sits with the
-/// settings it belongs to.
+/// What each card over the video holds. What iOS has and Android does not, audio
+/// delay and the volume boost's steps, sits with the settings it belongs to.
 struct PlayerPanelContent<Model: PlayerEngine>: View {
     @ObservedObject var model: Model
     let kind: PlayerPanelKind
@@ -18,19 +16,28 @@ struct PlayerPanelContent<Model: PlayerEngine>: View {
         case .equalizer: EqualizerPanel(model: model)
         case .audio: AudioPanel(model: model)
         case .subtitles: SubtitlePanel(model: model)
-        case .aspect: aspects
+        case .aspect: AspectPanel(selected: model.aspect, onPick: onAspect)
         case .playlist:
             if let playlist {
                 PlaylistPanel(playlist: playlist, queue: playlist.queue, onPlay: onPlay)
             }
         }
     }
+}
 
-    private var aspects: some View {
-        VStack(alignment: .leading, spacing: 0) {
+// MARK: - Zoom
+
+private struct AspectPanel: View {
+    let selected: PlayerAspectMode
+    let onPick: (PlayerAspectMode) -> Void
+    @Environment(\.closePlayerPanel) private var close
+
+    var body: some View {
+        PlayerCard(title: "Video zoom") {
             ForEach(PlayerAspectMode.allCases) { mode in
-                PanelRadio(title: mode.label, selected: model.aspect == mode, icon: mode.icon) {
-                    onAspect(mode)
+                PanelRadio(title: mode.label, selected: mode == selected) {
+                    onPick(mode)
+                    close()
                 }
             }
         }
@@ -41,41 +48,47 @@ struct PlayerPanelContent<Model: PlayerEngine>: View {
 
 private struct SleepPanel<Model: PlayerEngine>: View {
     @ObservedObject var model: Model
+    @Environment(\.closePlayerPanel) private var close
 
     var body: some View {
-        if let left = model.sleepRemaining {
-            VStack(spacing: 6) {
-                Text(PlayerClock.format(Double(left)))
-                    .font(.system(size: 44, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(PanuraTheme.accent)
-                Text("remaining").font(.subheadline).foregroundStyle(Color.white.opacity(0.6))
-                Button { model.cancelSleepTimer() } label: {
-                    Text("Cancel Timer")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 20)
-                        .frame(height: 40)
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
-                        .contentShape(Capsule())
+        PlayerCard(title: "Sleep timer") {
+            HStack(spacing: 6) {
+                if let left = model.sleepRemaining {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(PlayerClock.format(Double(left)))
+                            .font(.title.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(PanuraTheme.accent)
+                        Text("remaining").font(.footnote).foregroundStyle(PanuraTheme.onSurfaceVariant)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    choice("Cancel timer") { model.cancelSleepTimer() }
+                        .frame(width: 130)
+                } else {
+                    ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
+                        choice("\(minutes) min") { model.startSleepTimer(minutes: minutes) }
+                    }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(PanuraTheme.accent)
-                .padding(.top, 10)
             }
-            .frame(maxWidth: .infinity)
-        } else {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Set timer to pause playback")
-                    .font(.subheadline)
-                    .foregroundStyle(Color.white.opacity(0.6))
-                PanelChips(
-                    values: [15, 30, 45, 60, 90],
-                    columns: 3,
-                    selected: nil,
-                    label: { "\($0) min" },
-                    action: { model.startSleepTimer(minutes: $0) }
-                )
-            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
         }
+    }
+
+    private func choice(_ label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            close()
+        } label: {
+            Text(label)
+                .font(.footnote.weight(.medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .buttonGlass(GlassShape.control)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -87,38 +100,52 @@ private struct EqualizerPanel<Model: PlayerEngine>: View {
     private var current: PlayerEqualizer { model.equalizer }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            PanelToggle(
-                title: "Enabled",
-                isOn: Binding(
-                    get: { current.enabled },
-                    set: { on in change { $0.enabled = on } }
-                )
+        PlayerCard(title: "Equalizer") {
+            Toggle(
+                "Equalizer",
+                isOn: Binding(get: { current.enabled }, set: { on in change { $0.enabled = on } })
             )
-            HStack(spacing: 0) {
-                ForEach(PlayerEqualizer.labels.indices, id: \.self) { i in
-                    BandSlider(label: PlayerEqualizer.labels[i], value: current.gains[i]) { gain in
-                        guard current.gains[i] != gain else { return }
-                        change { $0.gains[i] = gain }
+            .labelsHidden()
+        } content: {
+            VStack(spacing: 12) {
+                HStack(spacing: 0) {
+                    ForEach(PlayerEqualizer.labels.indices, id: \.self) { i in
+                        BandSlider(label: PlayerEqualizer.labels[i], value: current.gains[i]) { gain in
+                            guard current.gains[i] != gain else { return }
+                            change { $0.gains[i] = gain }
+                        }
+                    }
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                    ForEach(PlayerEqualizer.presets.indices, id: \.self) { index in
+                        preset(index)
                     }
                 }
             }
+            .padding(.horizontal, 8)
             .disabled(!current.enabled)
             .opacity(current.enabled ? 1 : 0.4)
-
-            PanelHeading("Preset")
-            PanelChips(
-                values: PlayerEqualizer.presets.map { $0.name },
-                columns: 3,
-                selected: PlayerEqualizer.presets.first { $0.gains == current.gains }?.name,
-                enabled: { _ in current.enabled },
-                label: { $0 },
-                action: { name in
-                    guard let preset = PlayerEqualizer.presets.first(where: { $0.name == name }) else { return }
-                    change { $0.gains = preset.gains }
-                }
-            )
         }
+    }
+
+    private func preset(_ index: Int) -> some View {
+        let preset = PlayerEqualizer.presets[index]
+        let on = PlayerEqualizer.presets.firstIndex { $0.gains == current.gains } == index
+        return Button { change { $0.gains = preset.gains } } label: {
+            Text(preset.name)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(on ? PanuraTheme.accent : PanuraTheme.onSurface)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 6)
+                .frame(height: 34)
+                .background(Color.white.opacity(on ? 0.12 : 0))
+                .glass(Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func change(_ edit: (inout PlayerEqualizer) -> Void) {
@@ -134,7 +161,7 @@ private struct BandSlider: View {
     let value: Double
     let onChange: (Double) -> Void
 
-    private let height: CGFloat = 130
+    private let height: CGFloat = 120
     private let thumb: CGFloat = 18
 
     private var range: ClosedRange<Double> { PlayerEqualizer.range }
@@ -156,14 +183,14 @@ private struct BandSlider: View {
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .contentShape(Rectangle())
-            // Over the panel's own scrolling, which runs the same way.
+            // Over the card's own scrolling, which runs the same way.
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0).onChanged { drag in
                     let up = 1 - min(1, max(0, drag.location.y / height))
                     onChange((range.lowerBound + Double(up) * (range.upperBound - range.lowerBound)).rounded())
                 }
             )
-            Text(label).font(.caption2).foregroundStyle(Color.white.opacity(0.6)).lineLimit(1)
+            Text(label).font(.caption2).foregroundStyle(PanuraTheme.onSurfaceVariant).lineLimit(1)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement()
@@ -184,49 +211,33 @@ private struct AudioPanel<Model: PlayerEngine>: View {
     @State private var choosingLanguage = false
 
     var body: some View {
-        if choosingLanguage {
-            LanguageList(title: "Preferred audio language", selection: $language) { choosingLanguage = false }
-        } else {
-            VStack(alignment: .leading, spacing: 0) {
-                if model.audioTracks.isEmpty {
-                    Text("No audio tracks").foregroundStyle(Color.white.opacity(0.6)).padding(.vertical, 10)
+        PlayerCard(
+            title: choosingLanguage ? "Preferred audio language" : "Audio settings",
+            onBack: choosingLanguage ? { choosingLanguage = false } : nil
+        ) {
+            if choosingLanguage {
+                PanelPicker(choices: PanelValue.languages, selected: language) {
+                    language = $0
+                    choosingLanguage = false
                 }
-                ForEach(model.audioTracks) { track in
-                    PanelRadio(title: track.name, selected: model.currentAudioId == track.id) {
-                        model.selectAudio(track.id)
-                    }
+            } else {
+                PanelRow(title: "Preferred language", value: language.isEmpty ? "None" : language) {
+                    choosingLanguage = true
                 }
-                if model.supportsAudioOff {
-                    PanelRadio(title: "Disable", selected: model.currentAudioId < 0) { model.selectAudio(-1) }
-                }
-
-                PanelDivider()
-                PanelHeading("Audio Settings")
-                PlayerPanelAction(
-                    title: "Preferred audio language",
-                    note: language.isEmpty ? "None" : language,
-                    trailing: "Change"
-                ) { choosingLanguage = true }
-
                 if model.supportsAudioDelay {
                     PanelStepper(
-                        title: "Audio delay",
-                        note: "Positive values play the audio later than the picture.",
-                        value: PanelValue.delay(model.audioDelayMs),
-                        canReset: model.audioDelayMs != 0,
+                        title: "Audio delay", value: PanelValue.delay(model.audioDelayMs),
+                        changed: model.audioDelayMs != 0,
                         onMinus: { model.adjustAudioDelay(-50) },
                         onPlus: { model.adjustAudioDelay(50) },
                         onReset: { model.adjustAudioDelay(-model.audioDelayMs) }
                     )
                 }
                 if model.supportsAudioBoost {
-                    PanelText(title: "Volume boost").padding(.top, 8).padding(.bottom, 8)
-                    PanelChips(
-                        values: [100, 125, 150, 175, 200],
-                        columns: 5,
-                        selected: model.audioBoost,
-                        label: { $0 == 100 ? "Off" : "\($0)%" },
-                        action: { model.setAudioBoost($0) }
+                    PanelSlider(
+                        title: "Volume boost", label: model.audioBoost == 100 ? "Off" : "\(model.audioBoost)%",
+                        value: Binding(get: { model.audioBoost }, set: { model.setAudioBoost($0) }),
+                        range: 100...200, step: 25, standard: 100
                     )
                 }
             }
@@ -249,145 +260,122 @@ private struct SubtitlePanel<Model: PlayerEngine>: View {
     @AppStorage("subtitle_encoding") private var encoding = ""
     @AppStorage("subtitle_embedded_styles") private var embeddedStyles = true
 
-    /// A list too long for the panel takes it over while it is being read.
-    private enum Page { case main, language, font, encoding }
-    @State private var page = Page.main
-    @State private var importing = false
+    /// A list too long for the card takes it over while it is being read.
+    private enum Page: String {
+        case language = "Preferred language"
+        case font = "Font"
+        case encoding = "Text encoding"
+    }
+
+    @State private var page: Page?
+    @State private var tab = 0
+
+    /// Without a delay to set there is nothing about timing.
+    private var tabs: [String] { model.supportsSubtitleDelay ? ["Look", "Timing", "More"] : ["Look", "More"] }
 
     var body: some View {
-        switch page {
-        case .language:
-            LanguageList(title: "Preferred subtitle language", selection: $language) { page = .main }
-        case .font:
-            ChoiceList(title: "Subtitle font", choices: SubtitlePreferencesView.fonts, selection: $font) {
-                page = .main
-            }
-        case .encoding:
-            ChoiceList(
-                title: "Subtitle text encoding",
-                choices: SubtitlePreferencesView.encodings,
-                selection: $encoding
-            ) { page = .main }
-        case .main:
-            main.fileImporter(isPresented: $importing, allowedContentTypes: Self.fileTypes) { result in
-                if case let .success(url) = result { open(url) }
-            }
-        }
-    }
-
-    private var main: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(model.subtitleTracks) { track in
-                PanelRadio(title: track.name, selected: model.currentSubtitleId == track.id) {
-                    model.selectSubtitle(track.id)
+        PlayerCard(
+            title: page?.rawValue ?? "Subtitle settings",
+            onBack: page == nil ? nil : { page = nil },
+            tabs: tabs, tab: $tab
+        ) {
+            switch page {
+            case .language: picker(PanelValue.languages, $language)
+            case .font: picker(SubtitlePreferencesView.fonts.map { ($0.0, $0.1) }, $font)
+            case .encoding: picker(SubtitlePreferencesView.encodings.map { ($0.0, $0.1) }, $encoding)
+            case nil:
+                // The list can get shorter while the card is open.
+                switch tabs[min(tab, tabs.count - 1)] {
+                case "Look": look
+                case "Timing": timing
+                default: more
                 }
             }
-            PanelRadio(title: "Disable", selected: model.currentSubtitleId < 0) { model.selectSubtitle(-1) }
-            PlayerPanelAction(title: "Open local subtitle") { importing = true }
-
-            if model.supportsSubtitleDelay {
-                PanelStepper(
-                    title: "Delay",
-                    note: "Positive values show each line later.",
-                    value: PanelValue.delay(model.subtitleDelayMs),
-                    canReset: model.subtitleDelayMs != 0,
-                    onMinus: { model.adjustSubtitleDelay(-50) },
-                    onPlus: { model.adjustSubtitleDelay(50) },
-                    onReset: { model.adjustSubtitleDelay(-model.subtitleDelayMs) }
-                )
-            }
-
-            PanelDivider()
-            PanelHeading("Subtitle Settings")
-            PlayerPanelAction(
-                title: "Preferred subtitle language",
-                note: language.isEmpty ? "None" : language,
-                trailing: "Change"
-            ) { page = .language }
-            PlayerPanelAction(
-                title: "Subtitle text encoding",
-                note: Self.name(of: encoding, in: SubtitlePreferencesView.encodings),
-                trailing: "Change"
-            ) { page = .encoding }
-            PlayerPanelAction(
-                title: "Subtitle font",
-                note: Self.name(of: font, in: SubtitlePreferencesView.fonts),
-                trailing: "Change"
-            ) { page = .font }
-            PanelToggle(title: "Bold subtitle text", isOn: $bold)
-            PanelText(title: "Subtitle text size").padding(.vertical, 8)
-            PanelChips(
-                values: [16, 24, 34, 44],
-                columns: 2,
-                selected: size,
-                label: { [16: "Small", 24: "Medium", 34: "Large", 44: "Largest"][$0] ?? "\($0)" },
-                action: { size = $0 }
-            )
-            PanelText(title: "Subtitle colour").padding(.top, 12).padding(.bottom, 8)
-            PanelChips(
-                values: [0xFFFFFF, 0xFFFF00, 0x00FFFF, 0xBBBBBB],
-                columns: 2,
-                selected: color,
-                label: {
-                    [0xFFFFFF: "White", 0xFFFF00: "Yellow", 0x00FFFF: "Cyan", 0xBBBBBB: "Grey"][$0] ?? ""
-                },
-                action: { color = $0 }
-            )
-            PanelText(title: "Subtitle outline").padding(.top, 12).padding(.bottom, 8)
-            PanelChips(
-                values: [0, 2, 4, 8],
-                columns: 2,
-                selected: outline,
-                label: { [0: "None", 2: "Thin", 4: "Medium", 8: "Thick"][$0] ?? "" },
-                action: { outline = $0 }
-            )
-            PanelToggle(title: "Subtitle background", isOn: $background).padding(.top, 6)
-            PanelStepper(
-                title: "Subtitle position",
-                note: "Height above the bottom of the screen",
-                value: "\(position)%",
-                canReset: position != SubtitlePosition.standard,
-                onMinus: { position = SubtitlePosition.moved(position, up: false) },
-                onPlus: { position = SubtitlePosition.moved(position, up: true) },
-                onReset: { position = SubtitlePosition.standard }
-            )
-            PanelToggle(
-                title: "Embedded styles",
-                note: "Use the fonts, colours and positions a subtitle file carries",
-                isOn: $embeddedStyles
-            )
         }
     }
 
-    private static var fileTypes: [UTType] {
-        ["srt", "vtt", "ass", "ssa", "ttml", "sub"].compactMap { UTType(filenameExtension: $0) } + [.text, .data]
+    private func picker(
+        _ choices: [(label: String, value: String)], _ selection: Binding<String>
+    ) -> some View {
+        PanelPicker(choices: choices, selected: selection.wrappedValue) {
+            selection.wrappedValue = $0
+            page = nil
+        }
+    }
+
+    @ViewBuilder
+    private var look: some View {
+        PanelChoice(title: "Size", choices: [("S", 16), ("M", 24), ("L", 34), ("XL", 44)], selection: $size)
+        PanelSlider(
+            title: "Position", label: "\(position)%", value: $position, range: SubtitlePosition.range,
+            step: SubtitlePosition.step, standard: SubtitlePosition.standard
+        )
+        colours
+        PanelChoice(
+            title: "Outline", choices: [("None", 0), ("Thin", 2), ("Mid", 4), ("Thick", 8)], selection: $outline
+        )
+        PanelRow(title: "Font", value: Self.name(of: font, in: SubtitlePreferencesView.fonts)) { page = .font }
+        HStack(spacing: 6) {
+            GlassChip(label: "Bold", selected: bold) { bold.toggle() }
+            GlassChip(label: "Background", selected: background) { background.toggle() }
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
+    }
+
+    private var colours: some View {
+        HStack(spacing: 4) {
+            Text("Colour").font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(Self.colors, id: \.value) { choice in
+                let on = choice.value == color
+                Button { color = choice.value } label: {
+                    Circle()
+                        .fill(Color(hex: UInt32(choice.value)))
+                        .frame(width: on ? 20 : 24, height: on ? 20 : 24)
+                        .frame(width: 32, height: 32)
+                        .overlay { if on { Circle().strokeBorder(PanuraTheme.accent, lineWidth: 2) } }
+                        .frame(width: 42, height: 42)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(choice.label)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(.leading, 8)
+    }
+
+    private var timing: some View {
+        PanelStepper(
+            title: "Delay", value: PanelValue.delay(model.subtitleDelayMs), changed: model.subtitleDelayMs != 0,
+            onMinus: { model.adjustSubtitleDelay(-50) },
+            onPlus: { model.adjustSubtitleDelay(50) },
+            onReset: { model.adjustSubtitleDelay(-model.subtitleDelayMs) }
+        )
+    }
+
+    @ViewBuilder
+    private var more: some View {
+        PanelRow(title: "Preferred language", value: language.isEmpty ? "None" : language) { page = .language }
+        PanelRow(title: "Text encoding", value: Self.name(of: encoding, in: SubtitlePreferencesView.encodings)) {
+            page = .encoding
+        }
+        PanelSwitch(title: "Use the file's own styles", isOn: $embeddedStyles)
+    }
+
+    private static var colors: [(label: String, value: Int)] {
+        [("White", 0xFFFFFF), ("Yellow", 0xFFFF00), ("Cyan", 0x00FFFF), ("Grey", 0xBBBBBB)]
     }
 
     private static func name(of value: String, in choices: [(String, String)]) -> String {
         choices.first { $0.1 == value }?.0 ?? value
-    }
-
-    /// Copied first. The picked file is only readable while this holds it open,
-    /// and the engine reads it later, and again on every reopen.
-    private func open(_ url: URL) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("subtitles", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let copy = folder.appendingPathComponent(url.lastPathComponent)
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: url, to: copy)
-        } catch { return }
-        model.addSubtitle(file: copy)
     }
 }
 
 // MARK: - Player settings
 
 /// The settings about playing, within reach of the video they are about. The
-/// same keys the Settings screen writes, so the two can never disagree.
+/// same keys the Settings page writes, so the two can never disagree.
 ///
 /// Not the engine: changing it here would tear down the video being watched.
 private struct PlayerSettingsPanel: View {
@@ -403,59 +391,41 @@ private struct PlayerSettingsPanel: View {
     @AppStorage("gesture_long_press") private var longPress = true
     @AppStorage("gesture_sensitivity") private var sensitivity = 1.0
     @AppStorage("skip_interval") private var skipInterval = 10
+    @State private var tab = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            PanelHeading("Playback")
-            PanelToggle(title: "Resume", note: "Start each video where you left it", isOn: $resume)
-            PanelToggle(title: "Autoplay", note: "Go on to the next episode of a show", isOn: $autoplay)
-            PanelText(title: "Default playback speed").padding(.vertical, 8)
-            PanelChips(
-                values: [0.75, 1.0, 1.25, 1.5],
-                columns: 4,
-                selected: defaultSpeed,
-                label: { String(format: "%g×", $0) },
-                action: { defaultSpeed = $0 }
-            )
-            PanelToggle(
-                title: "Background play",
-                note: "Keep audio going when you lock the screen or leave the app",
-                isOn: $background
-            )
-            .padding(.top, 6)
-
-            PanelHeading("Gestures")
-            PanelToggle(title: "Volume gesture", note: "Adjust volume by swiping vertically", isOn: $volume)
-            PanelToggle(
-                title: "Brightness gesture",
-                note: "Adjust brightness by swiping vertically",
-                isOn: $brightness
-            )
-            PanelToggle(
-                title: "Seek gesture",
-                note: "Swipe horizontally to seek forwards or backwards",
-                isOn: $seek
-            )
-            PanelToggle(title: "Zoom gesture", note: "Pinch to zoom the video", isOn: $zoom)
-            PanelToggle(title: "Double tap gesture", note: "Tap either side to jump", isOn: $doubleTap)
-            PanelText(title: "Seek increment").padding(.vertical, 8)
-            PanelChips(
-                values: [10, 15, 30],
-                columns: 3,
-                selected: skipInterval,
-                label: { "\($0) seconds" },
-                action: { skipInterval = $0 }
-            )
-            PanelToggle(title: "Long press gesture", note: "Long press to play at 2× speed", isOn: $longPress)
-                .padding(.top, 6)
-            PanelText(title: "Gesture sensitivity").padding(.vertical, 8)
-            PanelChips(
-                values: [0.6, 1.0, 1.6],
-                columns: 3,
-                selected: sensitivity,
-                label: { $0 < 1 ? "Low" : ($0 > 1 ? "High" : "Normal") },
-                action: { sensitivity = $0 }
-            )
+        PlayerCard(title: "Player settings", tabs: ["Playback", "Gestures"], tab: $tab) {
+            if tab == 0 {
+                PanelChoice(
+                    title: "Default speed",
+                    choices: [("0.75×", 0.75), ("1×", 1), ("1.25×", 1.25), ("1.5×", 1.5)], selection: $defaultSpeed
+                )
+                PanelSwitch(title: "Resume where you left off", isOn: $resume)
+                PanelSwitch(title: "Play the next episode", isOn: $autoplay)
+                PanelSwitch(title: "Background play", isOn: $background)
+            } else {
+                FlowLayout(spacing: 6) {
+                    GlassChip(label: "Seek", selected: seek) { seek.toggle() }
+                    GlassChip(label: "Volume", selected: volume) { volume.toggle() }
+                    GlassChip(label: "Brightness", selected: brightness) { brightness.toggle() }
+                    GlassChip(label: "Zoom", selected: zoom) { zoom.toggle() }
+                    GlassChip(label: "Double tap", selected: doubleTap) { doubleTap.toggle() }
+                    GlassChip(label: "Hold for 2×", selected: longPress) { longPress.toggle() }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                if doubleTap {
+                    PanelChoice(
+                        title: "Skip", choices: [("10 s", 10), ("15 s", 15), ("30 s", 30)], selection: $skipInterval
+                    )
+                }
+                if seek || volume || brightness {
+                    PanelChoice(
+                        title: "Sensitivity", choices: [("Low", 0.6), ("Normal", 1), ("High", 1.6)],
+                        selection: $sensitivity
+                    )
+                }
+            }
         }
     }
 }
@@ -469,40 +439,47 @@ private struct PlaylistPanel: View {
     @Environment(\.closePlayerPanel) private var close
 
     var body: some View {
-        ScrollViewReader { proxy in
-            List {
-                ForEach(queue.order, id: \.self) { item in
-                    row(item)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+        PlayerCard(title: "Now playing", scrolls: false) {
+            ScrollViewReader { proxy in
+                List {
+                    ForEach(queue.order, id: \.self) { item in
+                        row(item)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+                    }
+                    // Hold a row and drag it, as on Android. No edit mode needed.
+                    .onMove { queue.order.move(fromOffsets: $0, toOffset: $1) }
                 }
-                // Hold a row and drag it, as on Android. No edit mode needed.
-                .onMove { queue.order.move(fromOffsets: $0, toOffset: $1) }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .onAppear { proxy.scrollTo(queue.index, anchor: .center) }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .onAppear { proxy.scrollTo(queue.index, anchor: .center) }
+            // A list takes all the room it is offered.
+            .frame(maxHeight: CGFloat(queue.order.count) * Self.rowHeight)
+            .padding(.horizontal, 8)
         }
     }
+
+    private static var rowHeight: CGFloat { 66 }
 
     private func row(_ item: Int) -> some View {
         let info = playlist.row(item)
         let current = item == queue.index
         return HStack(spacing: 8) {
-            // Closes too: the video waits while a panel is open.
+            // Closes too: the video waits while a card is open.
             Button { onPlay(item); close() } label: {
                 HStack(spacing: 12) {
-                    PosterThumb(url: info.imageURL, image: info.image, width: 88, height: 50, corner: 6)
+                    PosterThumb(url: info.imageURL, image: info.image, width: 88, height: 50, corner: 8)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(info.title)
                             .font(.subheadline)
-                            .foregroundStyle(current ? PanuraTheme.accent : Color.white)
+                            .foregroundStyle(current ? PanuraTheme.accent : PanuraTheme.onSurface)
                             .lineLimit(2)
                         if let duration = info.duration {
                             Text(duration)
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(Color.white.opacity(0.6))
+                                .foregroundStyle(PanuraTheme.onSurfaceVariant)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -515,67 +492,27 @@ private struct PlaylistPanel: View {
             // list for next and previous to mean anything.
             if !current {
                 Button { withAnimation { queue.remove(item) } } label: {
-                    PlayerIcon("close", size: 20).frame(width: 40, height: 40).contentShape(Rectangle())
+                    PlayerIcon("close", size: 20)
+                        .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove")
             }
         }
         .padding(6)
-        .background(
-            RoundedRectangle(cornerRadius: 10).fill(current ? Color.white.opacity(0.08) : Color.clear)
-        )
-    }
-}
-
-// MARK: - Lists that take a panel over
-
-private struct LanguageList: View {
-    let title: String
-    @Binding var selection: String
-    let onDone: () -> Void
-
-    var body: some View {
-        ChoiceList(
-            title: title,
-            choices: [("None", "")] + PlayerLanguages.common.map { ($0, $0) },
-            selection: $selection,
-            onDone: onDone
-        )
-    }
-}
-
-private struct ChoiceList: View {
-    let title: String
-    let choices: [(String, String)]
-    @Binding var selection: String
-    let onDone: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: onDone) {
-                HStack(spacing: 10) {
-                    PlayerIcon("arrow_left")
-                    Text(title).font(.headline)
-                }
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Back")
-
-            ForEach(choices, id: \.1) { name, value in
-                PanelRadio(title: name, selected: selection == value) {
-                    selection = value
-                    onDone()
-                }
-            }
-        }
+        .frame(height: Self.rowHeight - 4)
+        .background(Color.white.opacity(current ? 0.12 : 0), in: GlassShape.control)
     }
 }
 
 private enum PanelValue {
     static func delay(_ ms: Int) -> String {
         ms == 0 ? "0 ms" : String(format: "%+d ms", ms)
+    }
+
+    static var languages: [(label: String, value: String)] {
+        [(label: "None", value: "")] + PlayerLanguages.common.map { (label: $0, value: $0) }
     }
 }

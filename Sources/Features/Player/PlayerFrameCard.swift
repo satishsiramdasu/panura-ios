@@ -100,10 +100,11 @@ struct PlayerFrameCard<Model: PlayerEngine>: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
-        .padding(16)
-        .background(Color(hex: 0x1C1B1F), in: RoundedRectangle(cornerRadius: 16))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .popupSurface(GlassShape.round(20))
         // Taps on the card's own ground are not taps on the picture.
-        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .contentShape(GlassShape.round(20))
         .onTapGesture {}
     }
 
@@ -111,7 +112,7 @@ struct PlayerFrameCard<Model: PlayerEngine>: View {
         Button(action: action) {
             PlayerIcon(icon)
                 .frame(width: 40, height: 40)
-                .background(Color.white.opacity(0.1), in: Circle())
+                .buttonGlass(Circle())
                 .contentShape(Circle())
         }
         .accessibilityLabel(label)

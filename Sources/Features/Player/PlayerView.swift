@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import AVKit
+import UniformTypeIdentifiers
 
 /// Full-screen player with a Panura-branded control overlay, over either engine
 /// — `AVPlayerModel` or `VLCPlayerModel`, chosen by `PlayerScreen`:
@@ -129,6 +130,7 @@ struct PlayerView<Model: PlayerEngine>: View {
     /// The episode list was opened from there: back to it, without the countdown,
     /// when that closes with nothing picked.
     @State private var lookedAtEpisodes = false
+    @State private var pickingSubtitle = false
     /// The screenshot card is up.
     @State private var capturing = false
     /// One line over the video, said once.
@@ -273,6 +275,15 @@ struct PlayerView<Model: PlayerEngine>: View {
 
             panelLayer
         }
+        .fileImporter(isPresented: $pickingSubtitle, allowedContentTypes: Self.subtitleTypes) {
+            if case let .success(url) = $0 { addSubtitle(url) }
+        }
+        // Cancelled as well: nothing else says so before iOS 17.
+        .onChange(of: pickingSubtitle) { picking in
+            guard !picking else { return }
+            if pausedByPanel { pausedByPanel = false; resumeAfterPanel() }
+            scheduleHide()
+        }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         // Chapters and sprite sheets, if the stream has them. Keyed on the URL
@@ -391,7 +402,7 @@ struct PlayerView<Model: PlayerEngine>: View {
                     onPlay: { playFromPanel($0) }
                 )
             }
-            // A fresh one per subject, so it always slides in from its edge.
+            // A fresh one per subject, so each opens from its own corner.
             .id(panel)
         }
         if let toast {
@@ -400,7 +411,7 @@ struct PlayerView<Model: PlayerEngine>: View {
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 18).padding(.vertical, 10)
-                .background(Color(hex: 0x1C1B1F), in: Capsule())
+                .popupSurface(Capsule())
                 .frame(maxHeight: .infinity, alignment: .top)
                 .padding(.top, 60)
                 .allowsHitTesting(false)
@@ -790,8 +801,7 @@ struct PlayerView<Model: PlayerEngine>: View {
             }
 
             if let playlist, playlist.count > 1 {
-                iconButton("playlist", "Playlist") { open(.playlist) }
-                    .background(PlayerMetrics.pill, in: Circle())
+                PlayerButtonGroup { iconButton("playlist", "Playlist") { open(.playlist) } }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.trailing, PlayerMetrics.edge)
                     .opacity(chrome)
@@ -803,24 +813,19 @@ struct PlayerView<Model: PlayerEngine>: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            iconButton("arrow_left", "Back") { close() }
-                .background(PlayerMetrics.pill, in: Circle())
+            PlayerButtonGroup { iconButton("arrow_left", "Back") { close() } }
             MarqueeTitle(text: model.displayTitle.isEmpty ? item.title : model.displayTitle)
                 .font(.headline)
-            pill {
+            PlayerButtonGroup(ground: chrome) {
                 if model.supportsAirPlay {
-                    AirPlayButton().frame(width: PlayerMetrics.button, height: PlayerMetrics.button)
+                    AirPlayButton()
+                        .frame(width: PlayerMetrics.button, height: PlayerMetrics.button)
+                        .groupedGlass()
                 }
                 iconButton("lock_open", "Lock controls") { lock() }
                 moreMenu
             }
         }
-    }
-
-    /// A group of buttons on one rounded ground.
-    private func pill<Buttons: View>(@ViewBuilder _ buttons: () -> Buttons) -> some View {
-        HStack(spacing: PlayerMetrics.gap, content: buttons)
-            .background(PlayerMetrics.pill.opacity(chrome), in: Capsule())
     }
 
     /// 0 while a menu of the bottom bar is open: only its button stays.
@@ -830,12 +835,12 @@ struct PlayerView<Model: PlayerEngine>: View {
     /// of its own. The badge says what is running in there.
     private var moreMenu: some View {
         Menu {
-            Button { open(.settings) } label: { menuLabel("Player Settings", "settings") }
+            Button { open(.settings) } label: { menuLabel("Player settings", "settings") }
             Button { open(.sleep) } label: { menuLabel(sleepTitle, "timer") }
             if model.supportsEqualizer {
                 Button { open(.equalizer) } label: { menuLabel("Equalizer", "equalizer") }
             }
-            Button { playInBackground() } label: { menuLabel("Play in Background", "headset") }
+            Button { playInBackground() } label: { menuLabel("Play in background", "headset") }
                 .disabled(model.failure != nil)
             Button { startCapture() } label: { menuLabel("Screenshot", "camera") }
                 .disabled(model.failure != nil)
@@ -843,6 +848,7 @@ struct PlayerView<Model: PlayerEngine>: View {
                 .disabled(model.totalSeconds <= 0)
         } label: {
             PlayerGlyph("more_vert")
+                .groupedGlass()
                 .overlay(alignment: .topTrailing) {
                     if let badge = model.sleepLabel ?? abRepeat.badge {
                         Text(badge)
@@ -860,8 +866,8 @@ struct PlayerView<Model: PlayerEngine>: View {
     }
 
     private var sleepTitle: String {
-        guard let left = model.sleepLabel else { return "Sleep Timer" }
-        return "Sleep Timer (" + left + ")"
+        guard let left = model.sleepLabel else { return "Sleep timer" }
+        return "Sleep timer (" + left + ")"
     }
 
     private func menuLabel(_ title: String, _ icon: String) -> some View {
@@ -965,13 +971,13 @@ struct PlayerView<Model: PlayerEngine>: View {
     private var buttonRow: some View {
         HStack(spacing: 8) {
             if model.isLive { livePill.opacity(chrome) }
-            pill {
+            PlayerButtonGroup(ground: chrome) {
                 quickButton(.audio, "audio_track", "Audio")
                 quickButton(.subtitles, "subtitle_track", "Subtitles")
                 if !model.qualities.isEmpty { quickButton(.quality, "quality", "Quality") }
             }
             Spacer(minLength: 0)
-            pill {
+            PlayerButtonGroup(ground: chrome) {
                 glyphButton("screen_rotation", "Rotate") { rotate(); scheduleHide() }
                     .opacity(chrome)
                 quickButton(.speed, "speed", "Playback speed")
@@ -999,7 +1005,7 @@ struct PlayerView<Model: PlayerEngine>: View {
             }
             .padding(.horizontal, 10)
             .frame(height: PlayerMetrics.button)
-            .background(PlayerMetrics.pill, in: Capsule())
+            .videoGlass(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(atEdge)
@@ -1012,7 +1018,7 @@ struct PlayerView<Model: PlayerEngine>: View {
         Button(action: action) {
             PlayerIcon(icon, size: iconSize)
                 .frame(width: size, height: size)
-                .background(PlayerMetrics.pill, in: Circle())
+                .videoGlass(Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -1095,6 +1101,7 @@ struct PlayerView<Model: PlayerEngine>: View {
     /// Button, whose action would also fire when the hold is let go.
     private var aspectButton: some View {
         PlayerGlyph(model.aspect.icon)
+            .groupedGlass()
             .onTapGesture { setAspect(model.aspect.next) }
             .onLongPressGesture(minimumDuration: 0.4) { open(.aspect) }
             .accessibilityElement()
@@ -1110,9 +1117,13 @@ struct PlayerView<Model: PlayerEngine>: View {
     private func quickButton(_ kind: QuickMenuKind, _ icon: String, _ label: String) -> some View {
         let lit = quickMenu == kind
         return Button { withAnimation(.easeOut(duration: 0.15)) { quickMenu = kind } } label: {
-            PlayerGlyph(icon)
-                .foregroundStyle(lit ? Color(hex: 0x111114) : .white)
-                .background { if lit { Circle().fill(PanuraTheme.accent) } }
+            if lit {
+                PlayerGlyph(icon)
+                    .foregroundStyle(PanuraTheme.onAccent)
+                    .background(PanuraTheme.accent, in: Circle())
+            } else {
+                PlayerGlyph(icon).groupedGlass()
+            }
         }
         .buttonStyle(.plain)
         .opacity(quickMenu == nil || lit ? 1 : 0)
@@ -1127,7 +1138,7 @@ struct PlayerView<Model: PlayerEngine>: View {
                 PlayerQuickMenu(
                     title: kind.title,
                     options: quickOptions(kind),
-                    settings: quickSettings(kind),
+                    foot: quickFoot(kind),
                     button: geo[anchor],
                     onClose: { closeQuickMenu() }
                 )
@@ -1141,22 +1152,31 @@ struct PlayerView<Model: PlayerEngine>: View {
         scheduleHide()
     }
 
-    private func quickSettings(_ kind: QuickMenuKind) -> (label: String, action: () -> Void)? {
+    private func quickFoot(_ kind: QuickMenuKind) -> [QuickFoot] {
         switch kind {
-        case .audio: return ("Audio settings", { open(.audio) })
-        case .subtitles: return ("Subtitle settings", { open(.subtitles) })
-        case .quality, .speed: return nil
+        case .audio:
+            return [QuickFoot(label: "Audio settings", leadsOn: true) { open(.audio) }]
+        case .subtitles:
+            return [
+                QuickFoot(label: "Open a file", leadsOn: false) { pickSubtitle() },
+                QuickFoot(label: "Subtitle settings", leadsOn: true) { open(.subtitles) },
+            ]
+        case .quality, .speed: return []
         }
     }
 
     private func quickOptions(_ kind: QuickMenuKind) -> [QuickOption] {
         switch kind {
         case .audio:
-            return model.audioTracks.map { track in
+            let tracks = model.audioTracks.map { track in
                 QuickOption(id: track.id, label: track.name, selected: model.currentAudioId == track.id) {
                     model.selectAudio(track.id)
                 }
             }
+            guard model.supportsAudioOff else { return tracks }
+            return tracks + [QuickOption(id: -1, label: "Off", selected: model.currentAudioId < 0) {
+                model.selectAudio(-1)
+            }]
         case .subtitles:
             // Off is a row here as well as in the panel: turning them off is
             // half of what this button is opened for.
@@ -1202,8 +1222,7 @@ struct PlayerView<Model: PlayerEngine>: View {
                 VStack {
                     HStack {
                         Spacer()
-                        iconButton("lock", "Unlock controls") { unlock() }
-                            .background(Color.black.opacity(0.5), in: Circle())
+                        PlayerButtonGroup { iconButton("lock", "Unlock controls") { unlock() } }
                             .foregroundStyle(.white)
                     }
                     Spacer()
@@ -1224,7 +1243,7 @@ struct PlayerView<Model: PlayerEngine>: View {
 
     /// The same, at the width the bottom row settled on.
     private func glyphButton(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { PlayerGlyph(icon) }
+        Button(action: action) { PlayerGlyph(icon).groupedGlass() }
             .buttonStyle(.plain)
             .accessibilityLabel(label)
     }
@@ -1266,6 +1285,40 @@ struct PlayerView<Model: PlayerEngine>: View {
             pausedByPanel = true
             model.togglePlay()
         }
+    }
+
+    /// The video waits here too.
+    private func pickSubtitle() {
+        hideAt = nil
+        if model.isPlaying {
+            pausedAtLiveEdge = model.isLive && model.isAtLiveEdge
+            pausedByPanel = true
+            model.togglePlay()
+        }
+        pickingSubtitle = true
+    }
+
+    /// Copied first. The picked file is only readable while this holds it open,
+    /// and the engine reads it later, and again on every reopen.
+    private func addSubtitle(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("subtitles", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let copy = folder.appendingPathComponent(url.lastPathComponent)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: url, to: copy)
+        } catch {
+            say("Could not open that file")
+            return
+        }
+        model.addSubtitle(file: copy)
+    }
+
+    private static var subtitleTypes: [UTType] {
+        ["srt", "vtt", "ass", "ssa", "ttml", "sub"].compactMap { UTType(filenameExtension: $0) } + [.text, .data]
     }
 
     private func panelClosed() {
@@ -1673,9 +1726,9 @@ private enum ABRepeat: Equatable {
 
     var title: String {
         switch self {
-        case .off: return "A-B Repeat: Set A"
-        case .start: return "A-B Repeat: Set B"
-        case .loop: return "A-B Repeat: Clear"
+        case .off: return "A-B repeat: set A"
+        case .start: return "A-B repeat: set B"
+        case .loop: return "A-B repeat: clear"
         }
     }
 

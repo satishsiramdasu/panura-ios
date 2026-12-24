@@ -32,6 +32,14 @@ struct QuickOption: Identifiable {
     let action: () -> Void
 }
 
+/// A row under the list: something else to do, or the way to the settings.
+struct QuickFoot {
+    let label: String
+    /// It opens something, so it carries an arrow.
+    let leadsOn: Bool
+    let action: () -> Void
+}
+
 /// The open menu of the bottom bar, as on Android and Android TV: a card right
 /// above its button and centred on it, while the rest of the controls step
 /// back. Not a SwiftUI `Menu`, which never says when it closes, so nothing
@@ -41,8 +49,7 @@ struct QuickOption: Identifiable {
 struct PlayerQuickMenu: View {
     let title: String
     let options: [QuickOption]
-    /// The way into the panel with the settings, under the list.
-    var settings: (label: String, action: () -> Void)?
+    var foot: [QuickFoot] = []
     /// The button, in this view's own space.
     let button: CGRect
     let onClose: () -> Void
@@ -51,7 +58,7 @@ struct PlayerQuickMenu: View {
     private static var rowGap: CGFloat { 2 }
     private static var inset: CGFloat { 6 }
     private static var titleHeight: CGFloat { 26 }
-    private static var footHeight: CGFloat { 7 + rowHeight }
+    private var footHeight: CGFloat { foot.isEmpty ? 0 : 7 + CGFloat(foot.count) * Self.rowHeight }
     private static var edge: CGFloat { 8 }
     private static var step: CGFloat { rowHeight + rowGap }
 
@@ -59,8 +66,7 @@ struct PlayerQuickMenu: View {
         GeometryReader { geo in
             let width = min(cardWidth, geo.size.width - Self.edge * 2)
             let rows = rowsShown(above: button.minY)
-            let height = Self.inset * 2 + Self.titleHeight + rows * Self.step
-                + (settings == nil ? 0 : Self.footHeight)
+            let height = Self.inset * 2 + Self.titleHeight + rows * Self.step + footHeight
             let x = min(
                 max(button.midX - width / 2, Self.edge),
                 max(Self.edge, geo.size.width - width - Self.edge)
@@ -115,36 +121,39 @@ struct PlayerQuickMenu: View {
                 }
             }
 
-            if let settings {
+            if !foot.isEmpty {
                 Rectangle()
                     .fill(.white.opacity(0.1))
                     .frame(height: 1)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 3)
-                Button {
-                    onClose()
-                    settings.action()
-                } label: {
-                    HStack {
-                        Text(settings.label).font(.subheadline)
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.7))
+                ForEach(foot, id: \.label) { item in
+                    Button {
+                        onClose()
+                        item.action()
+                    } label: {
+                        HStack {
+                            Text(item.label).font(.subheadline)
+                            Spacer(minLength: 8)
+                            if item.leadsOn {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.7))
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: Self.rowHeight)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 12)
-                    .frame(height: Self.rowHeight)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(Self.inset)
         .foregroundStyle(.white)
-        .background(Color(hex: 0x1F1C19).opacity(0.96), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.08)))
+        .popupSurface(GlassShape.round(16))
         // Its own taps, so one between two rows does not close it.
-        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .contentShape(GlassShape.round(16))
         .onTapGesture {}
     }
 
@@ -177,8 +186,7 @@ struct PlayerQuickMenu: View {
     /// As many rows as there is room for above the button. When that is not
     /// all of them the last is cut in half, so it shows that there are more.
     private func rowsShown(above top: CGFloat) -> CGFloat {
-        let room = top - Self.edge * 2 - Self.inset * 2 - Self.titleHeight
-            - (settings == nil ? 0 : Self.footHeight)
+        let room = top - Self.edge * 2 - Self.inset * 2 - Self.titleHeight - footHeight
         let fits = max(1.5, room / Self.step)
         let all = CGFloat(options.count)
         return all <= fits ? all : (fits - 0.5).rounded(.down) + 0.5
@@ -197,7 +205,7 @@ struct PlayerQuickMenu: View {
             14 + 10 + measure(option.label, bold)
                 + (option.detail.isEmpty ? 0 : 24 + measure(option.detail, small))
         }.max() ?? 0
-        if let settings { widest = max(widest, measure(settings.label, body) + 32) }
+        for item in foot { widest = max(widest, measure(item.label, body) + 32) }
         return min(340, max(180, widest + 24 + Self.inset * 2 + 4))
     }
 }
