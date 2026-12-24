@@ -100,13 +100,10 @@ struct NetworkServer: Codable, Identifiable, Hashable {
         text += host
         if let port, port != scheme.defaultPort { text += ":\(port)" }
 
-        var directory = overridePath ?? path
-        if !directory.hasPrefix("/") { directory = "/" + directory }
         // A directory URL has to end in a slash or libVLC may try to open it as
         // a file and come back with nothing rather than a listing.
-        if !directory.hasSuffix("/") { directory += "/" }
-        text += directory.split(separator: "/").map(Self.escape).joined(separator: "/")
-        if !text.hasSuffix("/") { text += "/" }
+        text += "/"
+        for folder in (overridePath ?? path).split(separator: "/") { text += Self.escape(folder) + "/" }
         return URL(string: text)
     }
 

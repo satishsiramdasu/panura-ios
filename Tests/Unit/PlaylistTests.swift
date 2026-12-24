@@ -215,6 +215,23 @@ final class PlaylistTests: XCTestCase {
 
     // MARK: file servers
 
+    func testAServersAddressLeadsToTheFolderItStartsIn() {
+        var server = NetworkServer()
+        server.host = "192.168.1.5"
+        let expected: [(NetworkServer.Scheme, String, Int?, String, String)] = [
+            (.smb, "Movies", nil, "", "smb://192.168.1.5/Movies/"),
+            (.smb, "/My Films/New/", nil, "me", "smb://me:p%40ss@192.168.1.5/My%20Films/New/"),
+            (.ftp, "/pub", 2121, "", "ftp://192.168.1.5:2121/pub/"),
+            (.sftp, "/", 22, "me", "sftp://me:p%40ss@192.168.1.5/"),
+            (.sftp, "", nil, "", "sftp://192.168.1.5/"),
+            (.nfs, "/volume1/video", nil, "me", "nfs://192.168.1.5/volume1/video/"),
+        ]
+        for (scheme, path, port, user, address) in expected {
+            (server.scheme, server.path, server.port, server.user) = (scheme, path, port, user)
+            XCTAssertEqual(server.url(password: "p@ss")?.absoluteString, address)
+        }
+    }
+
     /// Tests/nfs-server.py, which the workflow starts beside the simulator.
     func testAFolderOnAnNFSServerOpensAndPlays() async throws {
         var nas = NetworkServer()

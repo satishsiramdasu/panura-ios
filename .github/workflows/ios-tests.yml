@@ -125,6 +125,10 @@ jobs:
             -resultBundlePath build/tests.xcresult \
             test-without-building 2>&1 | tee -a build/xcodebuild.log
 
+      - name: What the NFS server was asked
+        if: always()
+        run: sort nfs.log | uniq -c | head -40 || true
+
       # As annotations, which can be read without signing in.
       # The segments the cast tests built, to be played somewhere: a hosted Mac
       # cannot play HLS itself.
