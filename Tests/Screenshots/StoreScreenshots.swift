@@ -70,6 +70,15 @@ final class StoreScreenshots: XCTestCase {
         shoot("x6-portrait-equalizer", screen: "player-portrait-equalizer", settle: Settle.controls, tree: false, extra: vlc)
         shoot("x7-portrait-playlist", screen: "player-portrait-playlist", settle: Settle.controls, tree: false)
         shoot("x8-landscape-settings", screen: "player-landscape-settings", settle: Settle.controls, tree: false)
+        for name in [
+            "portrait-settings", "portrait-sleep", "portrait-speed", "landscape-speed", "landscape-audio",
+            "landscape-aspect", "landscape-playlist",
+        ] {
+            shoot("x9-" + name, screen: "player-" + name, settle: Settle.controls, tree: false, extra: vlc)
+        }
+        shoot(
+            "x9-flat", screen: "player-landscape", settle: Settle.controls, tree: false, extra: vlc + ["-panura-flat"]
+        )
     }
 
     /// Every page and pop-up that can be reached without a tap, in both styles.

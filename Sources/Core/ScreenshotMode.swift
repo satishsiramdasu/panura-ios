@@ -92,6 +92,12 @@ enum ScreenshotMode {
         playerOptions.last.flatMap(PlayerPanelKind.init(rawValue:))
     }
 
+    /// A menu of the bottom bar, open from the start. Only those with a name no
+    /// card has: "speed", "quality".
+    static var playerMenu: QuickMenuKind? {
+        playerPanel == nil ? playerOptions.last.flatMap(QuickMenuKind.init(rawValue:)) : nil
+    }
+
     /// Keeps the player upright, where a wide clip would otherwise turn it.
     static var holdsPortrait: Bool { playerOptions.contains("portrait") }
 

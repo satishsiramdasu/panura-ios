@@ -304,6 +304,7 @@ struct PlayerView<Model: PlayerEngine>: View {
             PlayerAnalytics.opened(engine: engineName, item: item, switchReason: switchReason)
             #if DEBUG
             if let shown = ScreenshotMode.playerPanel { panel = shown; showControls = false }
+            if let shown = ScreenshotMode.playerMenu { quickMenu = shown; hideAt = nil }
             #endif
         }
         .onDisappear {
