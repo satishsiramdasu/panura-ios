@@ -27,6 +27,11 @@ struct AddressBar: View {
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
+        // Over the whole row and not over the button, which is the last in it:
+        // the row's glass is drawn above anything inside the row that is not.
+        .overlay(alignment: .topTrailing) {
+            if inBrowser, chrome.foundCount > 1 { FoundCount(count: chrome.foundCount) }
+        }
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
@@ -130,6 +135,24 @@ struct PrivateToggle: View {
     }
 }
 
+/// How many videos the page has, on the corner of [FoundButton].
+private struct FoundCount: View {
+    let count: Int
+
+    var body: some View {
+        Text(count > 99 ? "99+" : "\(count)")
+            .font(.system(size: 10, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(Color.black)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(Color.white, in: Capsule())
+            .offset(x: 4, y: -4)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The browser's gold button, there once a page has a video to show.
 struct FoundButton: View {
     let count: Int
@@ -140,20 +163,6 @@ struct FoundButton: View {
         FloatingAccentSeat(
             icon: "play.fill", label: count == 1 ? "1 video found" : "\(count) videos found", action: action
         )
-        .overlay(alignment: .topTrailing) {
-            if count > 1 {
-                Text(count > 99 ? "99+" : "\(count)")
-                    .font(.system(size: 10, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.black)
-                    .padding(.horizontal, 5)
-                    .frame(minWidth: 18, minHeight: 18)
-                    .background(Color.white, in: Capsule())
-                    .offset(x: 4, y: -4)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
         .scaleEffect(pulse ? 1.12 : 1)
         .onChange(of: count) { _ in
             withAnimation(.easeOut(duration: 0.14)) { pulse = true }
