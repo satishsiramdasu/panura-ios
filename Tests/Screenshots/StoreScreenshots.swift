@@ -101,6 +101,75 @@ final class StoreScreenshots: XCTestCase {
         }
     }
 
+    /// The few pages somebody touches in here: a tap beside the controls stays on
+    /// its page, and a swipe from the left edge goes back one. Only on pages that
+    /// stand still, for the reason at the top.
+    func testSwipesAndTaps() throws {
+        shoot("s0-portrait", screen: "player-portrait", settle: Settle.controls * 2, tree: false)
+        shoot("s0-landscape", screen: "player-landscape", settle: Settle.controls, tree: false)
+        shoot("s0-landscape-vlc", screen: "player-landscape", settle: Settle.controls, tree: false,
+              extra: ["-player_engine_mode", "vlc"])
+
+        let app = open("links")
+        app.textFields.firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        keep("s1-links-typing")
+        // Where Home has Internal Storage and Direct Links.
+        for (x, y) in [(0.2, 0.2), (0.5, 0.3), (0.2, 0.45)] {
+            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+        }
+        Thread.sleep(forTimeInterval: 1)
+        keep("s2-links-tapped-beside")
+        XCTAssertTrue(app.staticTexts["Direct Links"].firstMatch.isHittable, "the taps opened something else")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "a tap beside the field ends the typing")
+        swipeBack(app)
+        keep("s3-links-swiped-back")
+        XCTAssertTrue(app.staticTexts["Panura"].firstMatch.isHittable)
+        app.terminate()
+
+        let settings = open("settings")
+        keep("s4-settings")
+        settings.staticTexts["Playback"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1)
+        keep("s5-settings-playback")
+        swipeBack(settings)
+        keep("s6-settings-swiped-back")
+        XCTAssertTrue(settings.staticTexts["Settings"].firstMatch.isHittable)
+        swipeBack(settings)
+        XCTAssertTrue(settings.staticTexts["Panura"].firstMatch.isHittable)
+        settings.terminate()
+
+        for page in ["library", "saved", "videos"] {
+            let app = open(page)
+            swipeBack(app)
+            keep("s7-" + page + "-swiped-back")
+            XCTAssertTrue(app.staticTexts["Panura"].firstMatch.isHittable, page)
+            app.terminate()
+        }
+    }
+
+    private func open(_ screen: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-panura-screenshots", "-panura-screen", screen]
+        app.launch()
+        Thread.sleep(forTimeInterval: Settle.plain)
+        return app
+    }
+
+    private func swipeBack(_ app: XCUIApplication) {
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
+        edge.press(forDuration: 0.05, thenDragTo: middle)
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    private func keep(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// Launches the app straight into one screen, waits, photographs it, and
     /// leaves it terminated so the next launch starts clean.
     private func shoot(

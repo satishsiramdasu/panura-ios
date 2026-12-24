@@ -89,6 +89,10 @@ final class PlaybackSession: ObservableObject {
         // running at once is two soundtracks.
         if minimized != nil { stop() }
         Newcomer.hasPlayed()
+        // UIKit gives the keyboard back to the field that had it once a cover is
+        // gone: a player opened out of a search closed into one coming up in the
+        // middle of the turn back to portrait.
+        Keyboard.dismiss()
         presented = Playing(item: item, playlist: playlist ?? episodes(around: item))
     }
 
@@ -150,6 +154,7 @@ final class PlaybackSession: ObservableObject {
         pending = nil
         if minimized != nil { stop() }
         Newcomer.hasPlayed()
+        Keyboard.dismiss()
         presented = next
     }
 
@@ -258,14 +263,18 @@ final class PlaybackSession: ObservableObject {
         return host
     }
 
-    /// Called by the player screen as it disappears.
+    /// Called by a player screen as it disappears, with the engine it had. False
+    /// when that was only one engine's screen making way for the other's, and the
+    /// player is still up.
     ///
     /// By the time this runs a PiP hand-off has already moved the video into
     /// the background — `minimized` is how it says so. Anything else is a real
     /// dismissal and ends playback.
-    func screenDismissed() {
-        guard minimized == nil else { return }
-        stop()
+    @discardableResult
+    func screenDismissed(by engine: AnyObject) -> Bool {
+        if !isCurrent(engine), apple != nil || vlc != nil { return false }
+        if minimized == nil { stop() }
+        return true
     }
 
     // MARK: engines
@@ -287,11 +296,31 @@ final class PlaybackSession: ObservableObject {
         return model
     }
 
-    /// The engine's view, built on first use and kept afterwards. `started`
+    /// The Apple player could not play it: VLC has the video from here. Call it in
+    /// the same turn that puts VLC's screen up.
+    ///
+    /// The surface goes too. Kept, VLC's screen was given the Apple player's view
+    /// and never started; and with the old engine still current, its screen
+    /// disappearing closed the player that had just opened.
+    func handOverToVLC() {
+        let failed = apple
+        apple = nil
+        videoView?.removeFromSuperview()
+        videoView = nil
+        _ = vlcEngine()
+        failed?.stop()
+    }
+
+    private func isCurrent(_ engine: AnyObject) -> Bool { engine === apple || engine === vlc }
+
+    /// The engine's view, built on first use and kept afterwards. Nil for an
+    /// engine that has been replaced: its screen may be drawn once more on its
+    /// way out, and would start the video again. `started`
     /// says whether playback has already been handed this view — a screen
     /// rebuilt from PiP must adopt it rather than call `start` again, which
     /// would seek the video back to nothing.
-    func surface(_ make: () -> UIView, start: (UIView) -> Void) -> UIView {
+    func surface(for engine: AnyObject, _ make: () -> UIView, start: (UIView) -> Void) -> UIView? {
+        guard isCurrent(engine) else { return nil }
         if let videoView { return videoView }
         let view = make()
         videoView = view

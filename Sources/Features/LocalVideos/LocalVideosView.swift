@@ -64,6 +64,7 @@ struct LocalVideosView: View {
             }
         }
         .toast($toast, foot: BarMetrics.space + 24)
+        .holdsTouches()
         .pageBackdrop()
         .task {
             lastPlayedID = LocalVideosModel.lastPlayedID
@@ -112,14 +113,9 @@ struct LocalVideosView: View {
     }
 
     private var options: [PageOption] {
-        var options = [PageOption]()
-        if readable, !model.visible.isEmpty, !selecting {
-            options.append(PageOption(title: "Select", icon: "checkmark.circle") { selecting = true })
-        }
-        options.append(PageOption(title: "Storage settings", icon: "slider.horizontal.3") {
+        [PageOption(title: "Storage settings", icon: "slider.horizontal.3") {
             Shell.shared.open(.settings(.localVideos))
-        })
-        return options
+        }]
     }
 
     // MARK: the page
@@ -276,7 +272,7 @@ struct LocalVideosView: View {
             }
         } end: {
             FloatingSeat {
-                FloatingBarButton(icon: "folder.badge.plus", label: "Open a file") { pickingFile = true }
+                FloatingBarButton(icon: "file_open", label: "Open a file", own: true) { pickingFile = true }
             }
         }
     }
@@ -335,6 +331,7 @@ struct LocalVideosView: View {
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
+        .swipesBack(endSelection)
     }
 
     /// A video on its way, or why it is not: getting one out of the library can
@@ -471,7 +468,7 @@ struct LocalVideosView: View {
         return PlayerPlaylist(count: items.count, startIndex: playIndex) { i in
             guard i >= 0, i < items.count,
                   let url = await model.resolveURL(for: items[i]) else { return nil }
-            return MediaItem(title: items[i].title, url: url, isLocal: true)
+            return .library(items[i].id, title: items[i].title, url: url)
         } row: { i in
             guard i >= 0, i < items.count else { return PlayerPlaylist.Row(title: "") }
             return PlayerPlaylist.Row(
@@ -549,7 +546,7 @@ struct LocalVideosView: View {
             lastPlayedID = video.id
             playIndex = index
             PlaybackSession.shared.play(
-                MediaItem(title: video.title, url: url, isLocal: true), playlist: localPlaylist()
+                .library(video.id, title: video.title, url: url), playlist: localPlaylist()
             )
         }
     }

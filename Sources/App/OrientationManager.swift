@@ -62,6 +62,37 @@ enum OrientationManager {
     /// player cannot ask for it either.
     static func reset() { mask = defaultMask }
 
+    /// `reset`, and wait until the window has finished turning. At once when it
+    /// has nothing to turn.
+    @MainActor
+    static func turnBack() async {
+        guard honoursMask, currentInterfaceOrientation.isLandscape else {
+            reset()
+            return
+        }
+        // Already the mask when the video was pinned upright and the phone was
+        // not: `reset` would then see no change and ask for nothing.
+        if mask == defaultMask { apply(force: true) } else { reset() }
+        let step: UInt64 = 30_000_000
+        for _ in 0..<25 where !isUpright { try? await Task.sleep(nanoseconds: step) }
+        // The window says it is upright when its turn begins, not when it ends.
+        if isUpright { try? await Task.sleep(nanoseconds: 320_000_000) }
+    }
+
+    /// Whatever has just closed, the window is not left in a shape the app does
+    /// not allow.
+    static func settle() {
+        guard honoursMask, let scene = activeScene,
+              !mask.contains(UIInterfaceOrientationMask(rawValue: 1 << scene.interfaceOrientation.rawValue))
+        else { return }
+        apply(force: true)
+    }
+
+    private static var isUpright: Bool {
+        guard let bounds = activeScene?.keyWindow?.bounds else { return true }
+        return !currentInterfaceOrientation.isLandscape && bounds.height >= bounds.width
+    }
+
     /// Auto-orient to match a video's shape (portrait clip → portrait, wide clip
     /// → landscape). Pins the family, like the manual rotate.
     static func applyVideoOrientation(portrait: Bool) {
@@ -136,6 +167,11 @@ enum OrientationManager {
         if force {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
         }
-        scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        // The player's own controller as well: the system asks whichever is on top.
+        var controller = scene.keyWindow?.rootViewController
+        while let current = controller {
+            current.setNeedsUpdateOfSupportedInterfaceOrientations()
+            controller = current.presentedViewController
+        }
     }
 }

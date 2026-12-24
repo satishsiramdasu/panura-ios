@@ -126,7 +126,7 @@ struct NewestOnPhone: View {
     private func open(_ video: LocalVideoAsset) {
         fetch(video) { url in
             LocalVideosModel.lastPlayedID = video.id
-            PlaybackSession.shared.play(MediaItem(title: video.title, url: url, isLocal: true))
+            PlaybackSession.shared.play(.library(video.id, title: video.title, url: url))
         }
     }
 

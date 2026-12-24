@@ -64,7 +64,11 @@ struct PlayerGlyph: View {
 }
 
 /// Glass over a moving picture: dark underneath, so a white icon reads on a white
-/// scene. Apple's own from iOS 26, and one dark ground in the flat look.
+/// scene, and lit from above, so the button is still there on a black one. One
+/// dark ground in the flat look.
+///
+/// Drawn, on iOS 26 too. Apple's glass is only as light as what is behind it, and
+/// behind these is the black beside a film: they came out as black discs.
 private struct VideoGlass<S: InsettableShape>: ViewModifier {
     @ObservedObject private var look = Look.shared
     let shape: S
@@ -75,8 +79,6 @@ private struct VideoGlass<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         if look.flat {
             content.background(PlayerMetrics.pill, in: shape)
-        } else if #available(iOS 26.0, *) {
-            content.glassEffect(.clear.tint(.black.opacity(0.35)).interactive(), in: shape)
         } else {
             content.background {
                 shape.fill(Color.black.opacity(0.40))
@@ -127,7 +129,7 @@ struct PlayerButtonGroup<Buttons: View>: View {
             HStack(spacing: 4) { buttons }
                 .background(PlayerMetrics.pill.opacity(ground), in: Capsule())
         } else {
-            GlassRow(spacing: 8) { buttons }
+            HStack(spacing: 8) { buttons }
         }
     }
 }

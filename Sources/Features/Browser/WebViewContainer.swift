@@ -16,6 +16,14 @@ struct WebViewContainer: UIViewRepresentable {
     /// about:blank state — same call as Android's BROWSER_START_URL.
     static let startPage = URL(string: "https://www.google.com/")!
 
+    /// The start page under any of the addresses it gives itself: Google sends its
+    /// front page on to one with a query, or to the country's own.
+    static func isStartPage(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        return bare.hasPrefix("google.") && ["", "/", "/webhp"].contains(url.path)
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     /// Every script and setting the sniffer depends on. Shared so the offscreen

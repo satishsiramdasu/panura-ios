@@ -281,7 +281,7 @@ private struct PageRecord: ViewModifier {
     }
 
     private func record(_ url: URL?, title: String) {
-        guard let url, url != WebViewContainer.startPage, url != model.failedPage?.url else { return }
+        guard let url, !WebViewContainer.isStartPage(url), url != model.failedPage?.url else { return }
         store.recordVisit(url: url, title: title)
     }
 }

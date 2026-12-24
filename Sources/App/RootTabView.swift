@@ -68,23 +68,47 @@ struct RootTabView: View {
 
     // MARK: pages
 
+    /// Highest last: each covers the ones before it.
+    private enum Level {
+        case section, links, saved, library, settings, cast
+    }
+
+    /// The one on top of all that are open.
+    private var front: Level {
+        if picker.controlsOpen { return .cast }
+        if shell.settings != nil { return .settings }
+        if shell.library != nil { return .library }
+        if shell.saved { return .saved }
+        return shell.links ? .links : .section
+    }
+
     private var pages: some View {
-        ZStack {
+        let front = front
+        return ZStack {
             layer(.home) { HomeView().id(look.key) }
             layer(.web) { BrowserView(pendingAddress: $shell.pendingAddress) }
             layer(.videos) { LocalVideosView().id(look.key) }
             // Only there while a source is open.
-            if shell.section == .ftp { ServersView().id(look.key) }
+            if shell.section == .ftp {
+                ServersView()
+                    .id(look.key)
+                    .modifier(Shown(isFront: front == .section))
+            }
 
-            if shell.links { StreamView().zIndex(2) }
+            if shell.links { StreamView().modifier(Shown(isFront: front == .links)).zIndex(2) }
             // Kept while it is closed, so a long list is where it was left.
             DownloadsPage()
                 .id(look.key)
-                .modifier(Shown(isOn: shell.saved))
+                .modifier(Shown(isOn: shell.saved, isFront: front == .saved))
                 .zIndex(2.1)
-            if let tab = shell.library { LibraryPage(tab: tab).zIndex(2.2) }
+            if let tab = shell.library {
+                LibraryPage(tab: tab).modifier(Shown(isFront: front == .library)).zIndex(2.2)
+            }
             if let request = shell.settings {
-                SettingsView(start: request.screen).id(request.id).zIndex(2.3)
+                SettingsView(start: request.screen)
+                    .id(request.id)
+                    .modifier(Shown(isFront: front == .settings))
+                    .zIndex(2.3)
             }
             if picker.controlsOpen {
                 CastSessionView()
@@ -99,23 +123,27 @@ struct RootTabView: View {
     private func layer<Content: View>(
         _ section: AppDestination, @ViewBuilder content: () -> Content
     ) -> some View {
-        content()
-            .environment(\.destinationIsActive, shell.section == section)
-            .modifier(Shown(isOn: shell.section == section))
+        let isOn = shell.section == section
+        return content()
+            .environment(\.destinationIsActive, isOn)
+            .modifier(Shown(isOn: isOn, isFront: isOn && front == .section))
+            .zIndex(isOn ? 1 : 0)
     }
 }
 
-/// There or not, without being taken apart: a hidden page takes no taps and is
-/// not read out.
+/// There or not, without being taken apart. Only the page in front takes taps, a
+/// swipe back, and is read out: one under it is still drawn, and its buttons
+/// would answer through any gap in the page above.
 private struct Shown: ViewModifier {
-    let isOn: Bool
+    var isOn = true
+    let isFront: Bool
 
     func body(content: Content) -> some View {
         content
+            .environment(\.pageInFront, isFront)
             .opacity(isOn ? 1 : 0)
-            .allowsHitTesting(isOn)
-            .accessibilityHidden(!isOn)
-            .zIndex(isOn ? 1 : 0)
+            .allowsHitTesting(isFront)
+            .accessibilityHidden(!isFront)
     }
 }
 
@@ -130,7 +158,10 @@ private struct ShellPresenters: ViewModifier {
         content
             // The app's one player. The ad it queues on its way out is shown
             // once this is gone: one presenter cannot hold two things.
-            .fullScreenCover(item: $playback.presented, onDismiss: { AdManager.shared.flushQueued() }) {
+            .fullScreenCover(item: $playback.presented, onDismiss: {
+                OrientationManager.settle()
+                AdManager.shared.flushQueued()
+            }) {
                 PlayerScreen(item: $0.item, playlist: $0.playlist).measuresScreen()
             }
             .floatingPanel(isPresented: $shell.report) { ReportPanel(source: "menu") }

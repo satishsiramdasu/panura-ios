@@ -203,15 +203,17 @@ struct HomeView: View {
         .accessibilityLabel(entry.title + ", link expired")
     }
 
-    /// Asked before opening: a dead link in the player is a black screen.
     private func resume(_ entry: ResumeEntry) {
         guard checkingResume == nil else { return }
         checkingResume = entry.url
         Task {
-            let alive = await BrowsingStore.isAlive(entry)
+            let item = await BrowsingStore.playable(entry.mediaItem, seconds: entry.duration)
             checkingResume = nil
-            if alive {
-                PlaybackSession.shared.play(entry.mediaItem)
+            if let item {
+                PlaybackSession.shared.play(item)
+            } else if LocalVideosModel.isLibrary(entry.mediaItem) {
+                // Kept as it is: iCloud may only be out of reach.
+                toast = "Couldn't open that video. It may be deleted, or still in iCloud."
             } else {
                 store.markExpired(url: entry.url)
                 toast = "That link has expired."
@@ -258,7 +260,7 @@ struct HomeView: View {
                 toast = "Couldn't open that video. It may still be in iCloud."
                 return
             }
-            PlaybackSession.shared.play(MediaItem(title: entry.title, url: url, isLocal: true))
+            PlaybackSession.shared.play(.library(entry.url, title: entry.title, url: url))
         }
     }
 

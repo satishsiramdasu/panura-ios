@@ -410,18 +410,22 @@ struct PlayerScreen: View {
     /// if the user had moved through a playlist.
     private func handOver(at index: Int, reason: String) {
         guard let playlist, index != playlist.startIndex else {
-            takeover = Takeover(item: item, playlist: playlist, reason: reason)
+            putUpVLC(item, reason)
             return
         }
         Task {
-            if let current = await playlist.load(index) {
-                // The same playlist: its queue already stands on `index`, with
-                // whatever order the user has put it in.
-                takeover = Takeover(item: current, playlist: playlist, reason: reason)
-            } else {
-                takeover = Takeover(item: item, playlist: playlist, reason: reason)
-            }
+            // The same playlist: its queue already stands on `index`, with
+            // whatever order the user has put it in.
+            let current = await playlist.load(index)
+            // Closed while that was being fetched.
+            guard PlaybackSession.shared.presented != nil else { return }
+            putUpVLC(current ?? item, reason)
         }
+    }
+
+    private func putUpVLC(_ item: MediaItem, _ reason: String) {
+        PlaybackSession.shared.handOverToVLC()
+        takeover = Takeover(item: item, playlist: playlist, reason: reason)
     }
 }
 
@@ -452,11 +456,11 @@ struct EngineVideoView<Model: PlayerEngine>: UIViewRepresentable {
         // container is how a PiP hand-off undoes itself one frame after making
         // it.
         guard PlaybackSession.shared.presented != nil else { return }
-        let surface = PlaybackSession.shared.surface(
+        guard let surface = PlaybackSession.shared.surface(
+            for: model,
             { model.makeVideoView() },
             start: { model.start(item: item, into: $0) }
-        )
-        guard surface.superview !== container else { return }
+        ), surface.superview !== container else { return }
         surface.removeFromSuperview()
         // Adding it removes it from wherever it was, which is exactly the
         // hand-off: offscreen host to player, or player back to host.

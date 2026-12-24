@@ -156,7 +156,27 @@ final class KeyboardWatch: ObservableObject {
     }
 }
 
+@MainActor
+enum Keyboard {
+    static func dismiss() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
+        )
+    }
+}
+
 extension View {
+    /// A page's own empty places: a tap there ends the typing, and does not reach
+    /// the page behind.
+    func holdsTouches() -> some View {
+        background {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { Keyboard.dismiss() }
+                .accessibilityHidden(true)
+        }
+    }
+
     /// For what floats over a list. The list has faded out under it, but its rows
     /// are still there, and a tap between two buttons would press one unseen.
     func stopsTouches() -> some View {
@@ -186,7 +206,7 @@ struct FloatingControls<Field: View, End: View>: View {
                 FloatingBarButton(
                     icon: home ? "house" : "arrow.left",
                     label: home ? "Home" : "Back",
-                    action: onBack
+                    action: back
                 )
             }
             field
@@ -195,6 +215,13 @@ struct FloatingControls<Field: View, End: View>: View {
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
+        .swipesBack(back)
+    }
+
+    /// The page may stay alive behind the next one, with its search still typing.
+    private func back() {
+        Keyboard.dismiss()
+        onBack()
     }
 }
 
@@ -219,10 +246,12 @@ struct FloatingSeat<Content: View>: View {
 struct FloatingBarButton: View {
     let icon: String
     let label: String
+    /// `icon` is one of the app's own drawings and not Apple's.
+    var own = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { FloatingBarGlyph(icon: icon) }
+        Button(action: action) { FloatingBarGlyph(icon: icon, own: own) }
             .buttonStyle(.plain)
             .accessibilityLabel(label)
     }
@@ -231,13 +260,19 @@ struct FloatingBarButton: View {
 /// The face of a `FloatingBarButton`, for a seat that is a menu.
 struct FloatingBarGlyph: View {
     let icon: String
+    var own = false
 
     var body: some View {
-        Image(systemName: icon)
-            .font(.system(size: 18, weight: .medium))
-            .foregroundStyle(PanuraTheme.onSurface)
-            .frame(width: BarMetrics.height, height: BarMetrics.height)
-            .contentShape(Circle())
+        Group {
+            if own {
+                Image(icon).renderingMode(.template).resizable().scaledToFit().frame(width: 22, height: 22)
+            } else {
+                Image(systemName: icon).font(.system(size: 18, weight: .medium))
+            }
+        }
+        .foregroundStyle(PanuraTheme.onSurface)
+        .frame(width: BarMetrics.height, height: BarMetrics.height)
+        .contentShape(Circle())
     }
 }
 

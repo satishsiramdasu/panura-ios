@@ -160,6 +160,8 @@ struct ResumeEntry: Codable, Identifiable, Hashable {
     var show: String?
     /// Put here because the episode before it was finished; not watched yet.
     var upNext: Bool?
+    /// `MediaItem.photoID`.
+    var photoID: String?
 
     var isUpNext: Bool { upNext == true }
 
@@ -206,13 +208,15 @@ struct ResumeEntry: Codable, Identifiable, Hashable {
     }
 
     var mediaItem: MediaItem {
-        MediaItem(
+        var item = MediaItem(
             title: title,
             url: URL(string: url) ?? URL(string: "about:blank")!,
             isLocal: isLocal,
             headers: headers,
             contentType: contentType
         )
+        item.photoID = photoID
+        return item
     }
 }
 
@@ -235,6 +239,8 @@ struct WatchedEntry: Codable, Identifiable, Hashable {
     var isLocal: Bool = false
     var headers: [String: String] = [:]
     var contentType: String?
+    /// `MediaItem.photoID`.
+    var photoID: String?
     /// Set when an attempt to play it found the link dead. Not swept for in
     /// the background: this list is long and mostly old, and checking all of
     /// it on every appearance would be hundreds of requests to say something
@@ -250,21 +256,25 @@ struct WatchedEntry: Codable, Identifiable, Hashable {
     }
 
     var mediaItem: MediaItem {
-        MediaItem(
+        var item = MediaItem(
             title: title,
             url: URL(string: url) ?? URL(string: "about:blank")!,
             isLocal: isLocal,
             headers: headers,
             contentType: contentType
         )
+        item.photoID = photoID
+        return item
     }
 
     init(
         url: String, title: String, finished: Date = .init(), poster: String? = nil,
-        isLocal: Bool = false, headers: [String: String] = [:], contentType: String? = nil
+        isLocal: Bool = false, headers: [String: String] = [:], contentType: String? = nil,
+        photoID: String? = nil
     ) {
         self.url = url
         self.title = title
+        self.photoID = photoID
         self.finished = finished
         self.poster = poster
         self.isLocal = isLocal
@@ -282,6 +292,7 @@ struct WatchedEntry: Codable, Identifiable, Hashable {
         headers = (try? box.decode([String: String].self, forKey: .headers)) ?? [:]
         contentType = try? box.decodeIfPresent(String.self, forKey: .contentType)
         expired = try? box.decodeIfPresent(Bool.self, forKey: .expired)
+        photoID = try? box.decodeIfPresent(String.self, forKey: .photoID)
     }
 }
 
@@ -779,8 +790,10 @@ final class BrowsingStore: ObservableObject {
         guard !item.isPrivate else { return }
         let key = item.url.absoluteString
         let show = ShowQueues.shared.queue(for: key)?.key
+        followPhoto(item)
         if let i = resumes.firstIndex(where: { $0.url == key }) {
             resumes[i].title = item.title
+            resumes[i].photoID = item.photoID ?? resumes[i].photoID
             resumes[i].show = show ?? resumes[i].show
             // An episode seen to its end and opened again leaves the show's card
             // on the next one until some of it has been watched.
@@ -805,12 +818,31 @@ final class BrowsingStore: ObservableObject {
                     contentType: item.contentType,
                     poster: item.thumbnailURL?.absoluteString,
                     posterAlt: item.thumbnailAlternateURL?.absoluteString,
-                    show: show
+                    show: show,
+                    photoID: item.photoID
                 )
             )
         }
         trimResumes()
         persistResumes()
+    }
+
+    /// Photos may keep a video at another address than last time (after an edit,
+    /// say). Its card and its place move there, or it would start again beside
+    /// the old one.
+    private func followPhoto(_ item: MediaItem) {
+        let key = item.url.absoluteString
+        guard let id = item.photoID, !resumes.contains(where: { $0.url == key }),
+              let i = resumes.firstIndex(where: {
+                  if let its = $0.photoID { return its == id }
+                  // From before identifiers were kept.
+                  return $0.title == item.title && LocalVideosModel.isLibrary($0.mediaItem)
+              })
+        else { return }
+        let place = ResumePosition.seconds(resumes[i].url)
+        if place > 0 { ResumePosition.save(place, for: key) }
+        ResumePosition.forget(resumes[i].url)
+        resumes[i].url = key
     }
 
     /// `entry` is finished: its show's card moves on to the episode after it.
@@ -934,10 +966,9 @@ final class BrowsingStore: ObservableObject {
     ///
     /// Continue Watching remembers a URL, and a browser stream's URL is a
     /// token with an expiry on it — a day later the same address is a 404, and
-    /// the card is an invitation to a video that cannot play. A local entry
-    /// dies differently: the file it names is a temporary copy of a library
-    /// asset, and the system clears those on its own schedule, so the check
-    /// there is simply whether the file is still on disk.
+    /// the card is an invitation to a video that cannot play. A saved video's
+    /// is dead once its file is gone; one of the library's is left alone (see
+    /// `isAlive`).
     ///
     /// Fail-safe, exactly like `StreamProbe`: a refusal or a network error
     /// keeps the entry. Deleting someone's place in a film because the Wi-Fi
@@ -950,7 +981,8 @@ final class BrowsingStore: ObservableObject {
         var dead: [String] = []
         await withTaskGroup(of: (String, Bool).self) { group in
             for entry in snapshot {
-                group.addTask { (entry.url, await Self.isAlive(entry)) }
+                let item = entry.mediaItem
+                group.addTask { (entry.url, await Self.isAlive(item)) }
             }
             for await (url, alive) in group where !alive { dead.append(url) }
         }
@@ -983,24 +1015,27 @@ final class BrowsingStore: ObservableObject {
         for entry in expiredWatching { removeCard(entry) }
     }
 
-    /// One entry's liveness — the pre-flight check a tap makes, so a dead card
-    /// says so instead of opening a player that fails.
-    nonisolated static func isAlive(_ entry: ResumeEntry) async -> Bool {
-        await isAlive(address: entry.url, isLocal: entry.isLocal, headers: entry.headers)
-    }
-
-    nonisolated static func isAlive(_ entry: WatchedEntry) async -> Bool {
-        await isAlive(address: entry.url, isLocal: entry.isLocal, headers: entry.headers)
-    }
-
-    nonisolated static func isAlive(
-        address: String, isLocal: Bool, headers: [String: String]
-    ) async -> Bool {
-        guard let url = URL(string: address) else { return false }
-        if isLocal || url.isFileURL {
-            return FileManager.default.fileExists(atPath: url.path)
+    /// What to play for something watched before, or nil when it is gone. Asked
+    /// before opening: a dead link in the player is a black screen.
+    ///
+    /// A library video is asked for again. The file it was last time is still
+    /// there, but only the launch that asked for it may read it, so the player
+    /// opened on nothing.
+    static func playable(_ item: MediaItem, seconds: Double = 0) async -> MediaItem? {
+        if LocalVideosModel.isLibrary(item) {
+            return await LocalVideosModel.askedAgain(item, seconds: seconds)
         }
-        return await StreamProbe.isAlive(url: url, headers: headers)
+        return await isAlive(item) ? item : nil
+    }
+
+    /// Whether there is still something at the address. A library video counts as
+    /// there: only asking for it would tell, and that can mean fetching it.
+    nonisolated private static func isAlive(_ item: MediaItem) async -> Bool {
+        if LocalVideosModel.isLibrary(item) { return true }
+        if item.isLocal || item.url.isFileURL {
+            return FileManager.default.isReadableFile(atPath: item.url.path)
+        }
+        return await StreamProbe.isAlive(url: item.url, headers: item.headers)
     }
 
     /// Empties Continue Watching. The videos and their files are untouched —
@@ -1034,7 +1069,7 @@ final class BrowsingStore: ObservableObject {
             WatchedEntry(
                 url: entry.url, title: entry.title, poster: entry.poster,
                 isLocal: entry.isLocal, headers: entry.headers,
-                contentType: entry.contentType
+                contentType: entry.contentType, photoID: entry.photoID
             )
         )
     }
@@ -1046,7 +1081,7 @@ final class BrowsingStore: ObservableObject {
             WatchedEntry(
                 url: item.url.absoluteString, title: item.title,
                 poster: item.thumbnailURL?.absoluteString, isLocal: item.isLocal,
-                headers: item.headers, contentType: item.contentType
+                headers: item.headers, contentType: item.contentType, photoID: item.photoID
             )
         )
     }

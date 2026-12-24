@@ -45,6 +45,17 @@ struct MediaItem: Identifiable, Hashable {
     /// flipping the switch mid-film does not change what this one was
     /// (Android daf605b). Keeps it out of Continue Watching and resume.
     var isPrivate = false
+    /// Which video of the Photos library this is. `url` cannot say: Photos lets
+    /// the app read that file only until it is closed, so playing it another day
+    /// means asking for it by this.
+    var photoID: String?
+
+    /// A video of the Photos library, with the file Photos gave for it.
+    static func library(_ id: String, title: String, url: URL) -> MediaItem {
+        var item = MediaItem(title: title, url: url, isLocal: true)
+        item.photoID = id
+        return item
+    }
 
     enum Origin: String, Hashable {
         /// Found on a web page by the browser. The one that monetises.

@@ -13,27 +13,28 @@ struct VideoCell: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .bottomTrailing) {
-                Thumbnail(item: item)
-                Image(systemName: "play.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Thumbnail(item: item, dimmed: selected)
+                // A tap selects now, and does not play.
+                if !selecting {
+                    Image(systemName: "play.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
 
                 // How long it is, where a thumbnail always carries it.
                 DurationBadge(text: item.durationLabel).padding(5)
 
                 if selecting {
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .foregroundStyle(selected ? PanuraTheme.accent : .white)
-                        .padding(6)
+                    SelectionMark(selected: selected)
+                        .padding(7)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
             .frame(height: 100)
             .clipShape(GlassShape.card)
             .overlay {
-                if selected { GlassShape.card.strokeBorder(PanuraTheme.accent, lineWidth: 2) }
+                if selected { GlassShape.card.strokeBorder(PanuraTheme.accent, lineWidth: 3) }
             }
             HStack(spacing: 5) {
                 if lastPlayed {
@@ -59,6 +60,8 @@ struct VideoCell: View {
 /// the stack stays the size of the box and the badge lands where it is aimed.
 private struct Thumbnail: View {
     let item: LocalVideoAsset
+    /// Selected: a bright frame drowned the border and the mark that say so.
+    var dimmed = false
 
     var body: some View {
         Rectangle()
@@ -68,7 +71,23 @@ private struct Thumbnail: View {
                     Image(uiImage: thumb).resizable().scaledToFill()
                 }
             }
+            .overlay { Color.black.opacity(dimmed ? 0.6 : 0) }
             .clipped()
+    }
+}
+
+/// Whether a video is picked. On a ground of its own, so it reads over any frame.
+private struct SelectionMark: View {
+    let selected: Bool
+
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(PanuraTheme.onAccent)
+            .opacity(selected ? 1 : 0)
+            .frame(width: 24, height: 24)
+            .background(selected ? PanuraTheme.accent : Color.black.opacity(0.45), in: Circle())
+            .overlay { Circle().strokeBorder(selected ? PanuraTheme.accent : .white, lineWidth: 2) }
     }
 }
 
@@ -115,13 +134,11 @@ struct VideoRow: View {
     var body: some View {
         HStack(spacing: 10) {
             if selecting {
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(selected ? PanuraTheme.accent : PanuraTheme.onSurfaceVariant)
+                SelectionMark(selected: selected)
             }
 
             ZStack(alignment: .bottomTrailing) {
-                Thumbnail(item: item)
+                Thumbnail(item: item, dimmed: selected)
                 DurationBadge(text: item.durationLabel).padding(4)
             }
             // Wider than Android's 120, and 16:9 rather than a guess — a list
@@ -150,6 +167,9 @@ struct VideoRow: View {
         .padding(8)
         .padding(.leading, 4)
         .glassCard(selected: selected)
+        .overlay {
+            if selected { GlassShape.card.strokeBorder(PanuraTheme.accent, lineWidth: 2) }
+        }
         // The accent edge marking "where was I" rides *on* the row rather than
         // sitting inside the stack. As a first child it pushed the thumbnail
         // across, so the one marked row was the one row out of alignment with

@@ -403,6 +403,42 @@ final class LocalVideosModel: ObservableObject {
         return await Self.copyOriginal(for: asset, id: localIdentifier)
     }
 
+    /// Whether a video is the Photos library's: by its identifier, or by where its
+    /// file is, for one watched before identifiers were kept.
+    nonisolated static func isLibrary(_ item: MediaItem) -> Bool {
+        if item.photoID != nil { return true }
+        return item.url.isFileURL && ["/Media/DCIM/", "/Media/PhotoData/", "/panura-library/"]
+            .contains { item.url.path.contains($0) }
+    }
+
+    /// The same video with a file this launch of the app can read, or nil when
+    /// Photos has none to give. `seconds` is how long it runs, if that is known.
+    static func askedAgain(_ item: MediaItem, seconds: Double) async -> MediaItem? {
+        var id = item.photoID
+        if id == nil { id = await identifier(named: item.title, seconds: seconds) }
+        guard let id, let url = await resolveURL(localIdentifier: id) else { return nil }
+        var fresh = item
+        fresh.photoID = id
+        fresh.url = url
+        return fresh
+    }
+
+    /// The newest video of that name. Cameras use a name again, so the length has
+    /// to agree as well where there is one.
+    private nonisolated static func identifier(named title: String, seconds: Double) async -> String? {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        var found: String?
+        PHAsset.fetchAssets(with: .video, options: options).enumerateObjects { asset, _, stop in
+            guard seconds <= 0 || abs(asset.duration - seconds) < 2,
+                  asset.value(forKey: "filename") as? String == title
+            else { return }
+            found = asset.localIdentifier
+            stop.pointee = true
+        }
+        return found
+    }
+
     private static func avAssetURL(for asset: PHAsset) async -> URL? {
         await withCheckedContinuation { cont in
             var resumed = false

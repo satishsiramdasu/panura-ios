@@ -26,6 +26,8 @@ struct PlayerView<Model: PlayerEngine>: View {
     @Environment(\.dismiss) private var dismiss
     @State private var fallbackOutcomeReported = false
     @State private var handedOver = false
+    /// On its way out, and turning the phone back first.
+    @State private var closing = false
     @StateObject private var model = Model.makeEngine()
 
     /// The playing item's place in the playlist, as a source index. Kept in the
@@ -310,12 +312,11 @@ struct PlayerView<Model: PlayerEngine>: View {
         }
         .onDisappear {
             ticker?.cancel()
-            OrientationManager.reset()
             // The session decides whether this dismissal ends the video. It
             // does not when Picture in Picture has just taken the picture —
             // that hand-off already moved playback to the background, and the
             // bar above the app bar is the way back. `stop()` lives in there.
-            PlaybackSession.shared.screenDismissed()
+            if PlaybackSession.shared.screenDismissed(by: model) { OrientationManager.reset() }
         }
         // Getting out of the way when PiP starts is the engine's call, not a
         // view's: it has to happen on *did* start, and only the engine's
@@ -1354,7 +1355,10 @@ struct PlayerView<Model: PlayerEngine>: View {
     /// video has not ended.
     private func playInBackground() {
         ScreenBrightness.restore()
-        PlaybackSession.shared.playInBackground()
+        Task {
+            await OrientationManager.turnBack()
+            PlaybackSession.shared.playInBackground()
+        }
     }
 
     private func say(_ text: String) {
@@ -1394,10 +1398,20 @@ struct PlayerView<Model: PlayerEngine>: View {
     /// The back arrow. Through the session, so the engine, its surface and the parking
     /// view all go together — `model.stop()` alone left the session holding a
     /// dead engine.
+    ///
+    /// A phone held to landscape is turned back first, and the screen goes once
+    /// that is done. Both at once left the app sideways behind it: UIKit measures
+    /// what it uncovers for the shape the window had when the dismissal began.
     private func close() {
+        guard !closing else { return }
+        closing = true
         queueAdIfEarned()
-        PlaybackSession.shared.stop()
-        dismiss()
+        if model.isPlaying { model.togglePlay() }
+        Task {
+            await OrientationManager.turnBack()
+            PlaybackSession.shared.stop()
+            dismiss()
+        }
     }
 
     /// Asks for an interstitial on the way out, if enough was actually

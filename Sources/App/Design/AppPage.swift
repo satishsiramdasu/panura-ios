@@ -141,6 +141,7 @@ struct InnerPage<Content: View, End: View>: View {
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .holdsTouches()
         .pageBackdrop()
     }
 }

@@ -44,7 +44,7 @@ final class BrowserSession: ObservableObject {
     @Published private(set) var lastURL: URL?
 
     /// Whether there is a page worth warning about. The start page is not one.
-    var hasPage: Bool { lastURL != nil && lastURL != WebViewContainer.startPage }
+    var hasPage: Bool { lastURL.map { !WebViewContainer.isStartPage($0) } ?? false }
 
     func pageChanged(to url: URL?) {
         if lastURL != url { lastURL = url }

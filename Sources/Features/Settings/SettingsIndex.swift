@@ -55,7 +55,7 @@ enum SettingsIndex {
     /// Every page there is, with what is on it. A setting that is not listed here
     /// is one that search cannot find.
     private static let pages: [(screen: SettingsScreen, rows: [String])] = [
-        (.root, ["Theme: darkest, dark", "Style: glossy, flat", "Reset settings", "Clear data"]),
+        (.root, ["Theme: glossy, flat", "Extra dark", "Reset settings", "Clear data"]),
         (.browser, [
             "Hide distractions", "Private browsing", "Desktop mode", "Find videos",
             "Press play automatically", "Keep page videos inline",

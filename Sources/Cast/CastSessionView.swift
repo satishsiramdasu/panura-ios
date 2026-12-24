@@ -52,6 +52,8 @@ struct CastSessionView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .swipesBack(close)
+        .holdsTouches()
         .pageBackdrop()
         // No banner of its own: this page is a layer inside the shell, above
         // everything but the shell's bottom edge, so the app's one banner stays

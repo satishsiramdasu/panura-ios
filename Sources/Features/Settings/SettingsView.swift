@@ -144,19 +144,17 @@ private struct SettingsRoot: View {
             }
             SettingsSection(title: "Appearance") {
                 SettingsChoiceRow(
-                    icon: "circle.lefthalf.filled", title: "Theme",
-                    note: look.colors == .darkest
-                        ? "Black. Saves battery on OLED screens" : "Dark grey, softer than black",
-                    first: true,
-                    choices: AppColors.allCases.map { ($0.title, $0) },
-                    selection: $look.colors
-                )
-                SettingsChoiceRow(
-                    icon: "paintbrush", title: "Style",
+                    icon: "paintbrush", title: "Theme",
                     note: look.flat
                         ? "Plain surfaces, lightest on the phone" : "Glass, a soft glow and shadows",
+                    first: true,
                     choices: [("Glossy", false), ("Flat", true)],
                     selection: $look.flat
+                )
+                GlassSwitchRow(
+                    icon: "moon", title: "Extra dark",
+                    note: "Black in place of dark grey. Saves battery on OLED screens",
+                    isOn: $look.extraDark
                 )
             }
             SettingsSection(title: "Help & About") {

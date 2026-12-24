@@ -3,18 +3,13 @@ import UIKit
 
 /// How dark the app is. There is no light one: the mark and the channel logos
 /// are drawn for a dark page.
-enum AppColors: String, CaseIterable, Identifiable {
+enum AppColors: String {
     /// Black all the way down.
     case darkest
     case dark
-
-    var id: String { rawValue }
-
-    var title: String { self == .darkest ? "Darkest" : "Dark" }
 }
 
-/// How the app is drawn, chosen in Settings: how dark, and in glass or plain.
-/// The same two choices as Android.
+/// How the app is drawn, chosen in Settings: in glass or plain, and how dark.
 ///
 /// `PanuraTheme` reads the values from here without observing anything, so a
 /// screen that must follow a change while it is open observes `shared`; the
@@ -28,6 +23,12 @@ final class Look: ObservableObject {
             Look.darkest = colors == .darkest
             UserDefaults.standard.set(colors.rawValue, forKey: Look.colorsKey)
         }
+    }
+
+    /// The same as a switch.
+    var extraDark: Bool {
+        get { colors == .darkest }
+        set { colors = newValue ? .darkest : .dark }
     }
 
     /// Plain surfaces in place of glass, its light and its shadows.
@@ -45,7 +46,7 @@ final class Look: ObservableObject {
     nonisolated(unsafe) private(set) static var darkest = storedColors() == .darkest
 
     nonisolated private static func storedColors() -> AppColors {
-        UserDefaults.standard.string(forKey: colorsKey).flatMap(AppColors.init(rawValue:)) ?? .darkest
+        UserDefaults.standard.string(forKey: colorsKey).flatMap(AppColors.init(rawValue:)) ?? .dark
     }
 
     /// A phone with little to spare starts plain: 2 GB is an iPhone 8.
@@ -55,7 +56,7 @@ final class Look: ObservableObject {
 
     /// What the app was new with.
     func reset() {
-        colors = .darkest
+        colors = .dark
         flat = Look.modestDevice
     }
 

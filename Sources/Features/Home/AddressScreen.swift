@@ -93,6 +93,7 @@ struct AddressScreen: View {
             .padding(.horizontal, 12)
             .padding(.top, 6)
             .padding(.bottom, 8)
+            .swipesBack(onDismiss)
         }
         .toast($toast, foot: BarMetrics.space + stripHeight)
         .environment(\.playingCardShown, false)

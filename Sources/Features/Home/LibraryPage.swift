@@ -95,7 +95,7 @@ struct LibraryPage: View {
         ForEach(entries) { entry in
             LibraryRow(
                 title: entry.title, icon: entry.isExpired ? "safari" : "play.circle",
-                expired: entry.isExpired, action: { open(entry) }
+                expired: entry.isExpired, busy: busy == entry.url, action: { open(entry) }
             ) {
                 ResumeThumb(entry: entry)
             } line: {
@@ -197,8 +197,26 @@ struct LibraryPage: View {
     private func open(_ entry: ResumeEntry) {
         if entry.isExpired {
             if let page = entry.sourcePage { shell.browse(page.absoluteString) }
+        } else if entry.isLocal {
+            play(entry.mediaItem, seconds: entry.duration) { store.markExpired(url: entry.url) }
         } else {
             PlaybackSession.shared.play(entry.mediaItem)
+        }
+    }
+
+    /// Checked first. `onGone` is not called for a library video, which may only
+    /// be out of reach in iCloud.
+    private func play(_ item: MediaItem, seconds: Double = 0, onGone: @escaping () -> Void) {
+        guard busy == nil else { return }
+        busy = item.url.absoluteString
+        Task {
+            let found = await BrowsingStore.playable(item, seconds: seconds)
+            busy = nil
+            if let found {
+                PlaybackSession.shared.play(found)
+            } else if !LocalVideosModel.isLibrary(item) {
+                onGone()
+            }
         }
     }
 
@@ -210,17 +228,7 @@ struct LibraryPage: View {
             if let host = URL(string: entry.url)?.host { shell.browse("https://\(host)/") }
             return
         }
-        guard busy == nil else { return }
-        busy = entry.url
-        Task {
-            let alive = await BrowsingStore.isAlive(entry)
-            busy = nil
-            if alive {
-                PlaybackSession.shared.play(entry.mediaItem)
-            } else {
-                store.markWatchedExpired(url: entry.url)
-            }
-        }
+        play(entry.mediaItem) { store.markWatchedExpired(url: entry.url) }
     }
 
     /// The page, not the stream found on it: that address dies within hours. A
@@ -236,7 +244,7 @@ struct LibraryPage: View {
         Task {
             defer { busy = nil }
             guard let url = await LocalVideosModel.resolveURL(localIdentifier: entry.url) else { return }
-            PlaybackSession.shared.play(MediaItem(title: entry.title, url: url, isLocal: true))
+            PlaybackSession.shared.play(.library(entry.url, title: entry.title, url: url))
         }
     }
 
