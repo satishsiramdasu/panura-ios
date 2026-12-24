@@ -163,22 +163,6 @@ final class StoreScreenshots: XCTestCase {
               extra: ["-player_engine_mode", "vlc"])
     }
 
-    /// The keyboard stays until somebody sends it away, whatever finishes loading
-    /// behind the page meanwhile.
-    func testTypingStays() throws {
-        let app = open("links")
-        app.textFields.firstMatch.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 30))
-        for n in 1...16 {
-            Thread.sleep(forTimeInterval: 5)
-            guard app.keyboards.firstMatch.exists else {
-                keep("t1-closed")
-                return XCTFail("the keyboard closed by itself, look \(n)")
-            }
-        }
-        keep("t1-typing")
-    }
-
     private func open(_ screen: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-panura-screenshots", "-panura-screen", screen]

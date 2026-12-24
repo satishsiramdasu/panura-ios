@@ -2,7 +2,9 @@
 import UIKit
 
 /// Says in the log what started and ended the typing. A field that loses the
-/// keyboard by itself does not say to whom, and the touch test cannot ask.
+/// keyboard by itself does not say to whom, and the touch test cannot ask. On a
+/// busy test Mac it is iOS: its keyboard is a process of its own, and when that
+/// one dies UIKit ends the typing (`_UIRemoteKeyboards failedConnection`).
 enum TypingWatch {
     private static var watching: [NSObjectProtocol] = []
 
