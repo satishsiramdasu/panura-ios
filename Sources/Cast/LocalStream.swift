@@ -173,12 +173,17 @@ final class LocalStream: @unchecked Sendable {
         while let last = bounds.last {
             let frames = (wanted(bounds.count - 1) / frame.seconds).rounded()
             let next = last + CMTimeMultiply(frame, multiplier: Int32(frames))
-            // No sliver at the end.
-            if (end - next).seconds < 1 { break }
+            if next >= end { break }
             bounds.append(next)
         }
-        bounds.append(end)
-        return bounds
+        return closed(bounds, at: end)
+    }
+
+    /// With the end of the film, and no sliver of a segment before it.
+    private static func closed(_ bounds: [CMTime], at end: CMTime) -> [CMTime] {
+        var bounds = bounds
+        if bounds.count > 1, let last = bounds.last, (end - last).seconds < 1 { bounds.removeLast() }
+        return bounds + [end]
     }
 
     /// Keyframes out of the file's own index, which reads none of the film.
@@ -199,9 +204,7 @@ final class LocalStream: @unchecked Sendable {
             }
             if cursor.stepInDecodeOrder(byCount: 1) != 1 { break }
         }
-        guard !bounds.isEmpty else { return nil }
-        bounds.append(end)
-        return bounds
+        return bounds.isEmpty ? nil : closed(bounds, at: end)
     }
 
     private static func keyframeBounds(asset: AVAsset, video: AVAssetTrack, end: CMTime) throws -> [CMTime] {
@@ -218,8 +221,7 @@ final class LocalStream: @unchecked Sendable {
             bounds.append(time)
         }
         guard !bounds.isEmpty else { throw Failure.unreadable }
-        bounds.append(end)
-        return bounds
+        return closed(bounds, at: end)
     }
 
     // MARK: serving

@@ -45,11 +45,11 @@ final class LocalStreamTests: XCTestCase {
         }
     }
 
-    /// What an iPhone records, near enough.
+    /// What an iPhone records, near enough, and wide as a film is.
     func testHDRBecomesStandardColour() async throws {
         let file: URL
         do {
-            file = try await clip(.hevc, size: CGSize(width: 3840, height: 1600), seconds: 6, sound: true, hdr: true)
+            file = try await clip(.hevc, size: CGSize(width: 2560, height: 1080), seconds: 4, sound: true, hdr: true)
         } catch Fixture.unavailable {
             throw XCTSkip("no HEVC encoder on this Mac")
         }
@@ -61,7 +61,7 @@ final class LocalStreamTests: XCTestCase {
         let stream = try await LocalStream.open(file, audioTrack: 0, converting: true)
         defer { stream.close() }
         print("LIVE first HDR segment: \(ms(start)) ms")
-        let segments = try check(stream, size: CGSize(width: 1920, height: 800), seconds: 6, sound: true)
+        let segments = try check(stream, size: CGSize(width: 1920, height: 810), seconds: 4, sound: true)
         attach(stream, segments, "hdr")
     }
 
@@ -86,6 +86,7 @@ final class LocalStreamTests: XCTestCase {
         let lengths = playlist.split(separator: "\n").filter { $0.hasPrefix("#EXTINF:") }
             .compactMap { Double($0.dropFirst(8).dropLast()) }
         XCTAssertEqual(lengths.reduce(0, +), seconds, accuracy: 0.3)
+        XCTAssertGreaterThanOrEqual(lengths.min() ?? 0, 0.95, "a sliver of a segment")
         XCTAssertTrue(playlist.contains("http://phone/local/\(stream.token)/0.ts"))
 
         var segments: [Segment] = []
@@ -126,6 +127,10 @@ final class LocalStreamTests: XCTestCase {
             attachment.name = "\(name)-\(file)"
             attachment.lifetime = .keepAlways
             add(attachment)
+            // Attachments are lost outside of Xcode.
+            if let folder = ProcessInfo.processInfo.environment["PIECES"] {
+                try? data.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(file)"))
+            }
         }
     }
 
@@ -176,9 +181,11 @@ final class LocalStreamTests: XCTestCase {
         guard writer.startWriting() else { throw Fixture.unavailable }
         writer.startSession(atSourceTime: .zero)
 
-        for second in 0..<seconds {
-            for frame in (second * 30)..<((second + 1) * 30) {
-                try await ready(picture, writer)
+        // Whichever the writer has room for: it holds one back until the other
+        // has caught up.
+        var frame = 0, second = 0, waits = 0
+        while frame < seconds * 30 || (sound && second < seconds) {
+            if frame < seconds * 30, picture.isReadyForMoreMediaData {
                 let pool = try XCTUnwrap(adaptor.pixelBufferPool)
                 var made: CVPixelBuffer?
                 CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
@@ -186,26 +193,24 @@ final class LocalStreamTests: XCTestCase {
                 Self.draw(frame, into: buffer, deep: hdr)
                 guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
                 else { throw Fixture.unavailable }
-            }
-            if sound {
-                try await ready(tone, writer)
+                frame += 1
+                if frame == seconds * 30 { picture.markAsFinished() }
+            } else if sound, second < seconds, tone.isReadyForMoreMediaData {
                 XCTAssertTrue(tone.append(try Self.tone(second: second)))
+                second += 1
+                if second == seconds { tone.markAsFinished() }
+            } else {
+                waits += 1
+                guard waits < 12_000, writer.status == .writing else {
+                    print("LIVE no clip: frame \(frame), \(String(describing: writer.error))")
+                    throw Fixture.unavailable
+                }
+                try await Task.sleep(nanoseconds: 5_000_000)
             }
         }
-        picture.markAsFinished()
-        if sound { tone.markAsFinished() }
         await writer.finishWriting()
         guard writer.status == .completed else { throw Fixture.unavailable }
         return url
-    }
-
-    private func ready(_ input: AVAssetWriterInput, _ writer: AVAssetWriter) async throws {
-        for _ in 0..<6_000 {
-            if input.isReadyForMoreMediaData { return }
-            if writer.status != .writing { throw Fixture.unavailable }
-            try await Task.sleep(nanoseconds: 5_000_000)
-        }
-        throw Fixture.unavailable
     }
 
     /// A light bar crossing a mid-grey picture, brighter at the top.
