@@ -31,7 +31,7 @@ enum AddressSection: Int, CaseIterable {
 /// Where an address or a search is typed, over Home and over a page.
 ///
 /// The field is where the bar that opened it was, on the keyboard, with your
-/// shortcuts right above it, or what Google suggests once something is typed.
+/// shortcuts right above it, or how the search engine completes what is typed.
 /// What you did before starts at the top of the screen.
 struct AddressScreen: View {
     /// The page the caller is on, offered back while nothing is typed.
@@ -475,7 +475,7 @@ private struct AllShortcuts: View {
     }
 }
 
-/// Google's suggest endpoint, same one Android's address screen calls.
+/// How the search engine would complete what is typed.
 ///
 /// Debounced here rather than at the call site: the caller re-runs this on every
 /// keystroke, and the query it was cancelled for is the one that should never
@@ -488,14 +488,14 @@ enum SearchSuggestions {
         try? await Task.sleep(nanoseconds: 250_000_000)
         if Task.isCancelled { return [] }
 
-        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string:
-                "https://suggestqueries.google.com/complete/search?client=firefox&q=\(encoded)")
-        else { return [] }
-
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: SearchEngine.current.completions(for: q))
         request.timeoutInterval = 3
-        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        // Bing completes nothing for a caller that does not look like a browser.
+        request.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
+                + "(KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+            forHTTPHeaderField: "User-Agent"
+        )
         guard let (data, _) = try? await URLSession.shared.data(for: request) else { return [] }
         // ["query", ["sug1", "sug2", …]]
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [Any],

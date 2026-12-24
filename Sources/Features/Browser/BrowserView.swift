@@ -156,7 +156,8 @@ struct BrowserView: View {
         }
         bar.closePage = {
             model.pauseMedia()
-            model.load(WebViewContainer.startPage.absoluteString)
+            // Not a blank page, which reads as a broken tab.
+            model.load(SearchEngine.current.home.absoluteString)
         }
         bar.url = model.currentURL
         bar.title = model.pageTitle
@@ -281,7 +282,7 @@ private struct PageRecord: ViewModifier {
     }
 
     private func record(_ url: URL?, title: String) {
-        guard let url, !WebViewContainer.isStartPage(url), url != model.failedPage?.url else { return }
+        guard let url, !SearchEngine.isFrontPage(url), url != model.failedPage?.url else { return }
         store.recordVisit(url: url, title: title)
     }
 }

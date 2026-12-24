@@ -460,9 +460,7 @@ final class BrowserModel: ObservableObject {
     static func normalize(_ text: String) -> URL {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         if trimmed.contains(" ") || !trimmed.contains(".") {
-            let q = trimmed.addingPercentEncoding(
-                withAllowedCharacters: .urlQueryAllowed) ?? trimmed
-            return URL(string: "https://www.google.com/search?q=\(q)")!
+            return SearchEngine.current.results(for: trimmed)
         }
         if trimmed.hasPrefix("http") { return URL(string: trimmed)! }
         return URL(string: "https://\(trimmed)")!

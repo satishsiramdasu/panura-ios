@@ -248,7 +248,7 @@ enum ScreenshotMode {
                     return
                 }
                 // Not "is the URL nil": the browser lands on its own start page
-                // (WebViewContainer.startPage — google.com), so it never is, the
+                // (the search engine), so it never is, the
                 // fixture load never fired, and the first browser shot was of a
                 // Google results page. Retry until the page asked for is the one
                 // showing.

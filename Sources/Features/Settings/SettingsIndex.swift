@@ -57,7 +57,7 @@ enum SettingsIndex {
     private static let pages: [(screen: SettingsScreen, rows: [String])] = [
         (.root, ["Theme: glossy, flat", "Extra dark", "Reset settings", "Clear data"]),
         (.browser, [
-            "Hide distractions", "Private browsing", "Desktop mode", "Find videos",
+            "Search engine", "Hide distractions", "Private browsing", "Desktop mode", "Find videos",
             "Press play automatically", "Keep page videos inline",
             "Clear cache", "Clear cookies", "Clear browsing history",
         ]),

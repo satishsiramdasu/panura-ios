@@ -11,19 +11,6 @@ import WebKit
 struct WebViewContainer: UIViewRepresentable {
     @ObservedObject var model: BrowserModel
 
-    /// Where the browser lands with nothing loaded. A blank web view reads as a
-    /// broken tab rather than an empty one, so there is deliberately no
-    /// about:blank state — same call as Android's BROWSER_START_URL.
-    static let startPage = URL(string: "https://www.google.com/")!
-
-    /// The start page under any of the addresses it gives itself: Google sends its
-    /// front page on to one with a query, or to the country's own.
-    static func isStartPage(_ url: URL) -> Bool {
-        guard let host = url.host?.lowercased() else { return false }
-        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        return bare.hasPrefix("google.") && ["", "/", "/webhp"].contains(url.path)
-    }
-
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     /// Every script and setting the sniffer depends on. Shared so the offscreen
@@ -251,10 +238,10 @@ struct WebViewContainer: UIViewRepresentable {
         // This view is rebuilt more often than it looks: the identity carries
         // private mode and two settings, and on iPad a Split View resize
         // changes the layout around it. Every one of those used to land on
-        // google.com. Private mode is the exception and clears `currentURL`
+        // the search page. Private mode is the exception and clears `currentURL`
         // itself before it flips, because carrying a page across that boundary
         // is the one thing the boundary exists to prevent.
-        webView.load(URLRequest(url: BrowserSession.shared.lastURL ?? Self.startPage))
+        webView.load(URLRequest(url: BrowserSession.shared.lastURL ?? SearchEngine.current.home))
 
         // Ad/tracker rule lists, then one reload so they apply to the current
         // page. Site rules are NOT injected here — the manifest names no domains

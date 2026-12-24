@@ -13,7 +13,7 @@ enum MostVisited {
     ]
 
     private static let searchEngines: Set<String> = [
-        "google.com", "google.co.in", "google.co.uk", "bing.com", "duckduckgo.com", "yahoo.com",
+        "search.brave.com", "google.com", "google.co.in", "google.co.uk", "bing.com", "duckduckgo.com", "yahoo.com",
         "search.yahoo.com", "baidu.com", "yandex.com", "yandex.ru",
     ]
 

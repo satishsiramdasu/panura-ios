@@ -652,13 +652,8 @@ final class BrowsingStore: ObservableObject {
     }
 
     private func recordSearch(_ url: URL) {
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
-        // Google writes the spaces as pluses, and turns the page of one search
-        // without it being another.
-        let words = items?.first { $0.name == "q" }?.value?
-            .replacingOccurrences(of: "+", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard url.path.hasPrefix("/search"), let words, !words.isEmpty, searches.first != words else { return }
+        // The next page of one search is not another.
+        guard let words = SearchEngine.words(of: url), searches.first != words else { return }
         searches.removeAll { $0.caseInsensitiveCompare(words) == .orderedSame }
         searches.insert(words, at: 0)
         searches = Array(searches.prefix(30))
@@ -701,21 +696,17 @@ final class BrowsingStore: ObservableObject {
     /// The app's own plumbing, wearing a URL.
     ///
     /// Two things reach `recordVisit` that nobody chose to visit. The browser
-    /// opens on Google and returns to it after every rebuild, so it banked a
+    /// opens on the search engine and returns to it after every rebuild, so it banked a
     /// visit on launch, on every private-mode switch and on every settings
     /// toggle - enough to sit permanently at the top of Most Visited without
     /// anyone ever going there. And typing anything that is not an address
-    /// becomes a `google.com/search?q=` load, which is this app's search box
+    /// becomes a page of its results, which is this app's search box
     /// doing its job, not a site someone browsed to.
     ///
     /// Anything else on Google still counts: Maps, Drive, a link followed out
     /// of a result page.
     private static func isOwnSearch(_ url: URL) -> Bool {
-        guard let host = url.host?.lowercased() else { return false }
-        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        guard bare == "google.com" || bare.hasSuffix(".google.com") else { return false }
-        let path = url.path
-        return path.isEmpty || path == "/" || path.hasPrefix("/search")
+        SearchEngine.isFrontPage(url) || SearchEngine.words(of: url) != nil
     }
 
     /// The Most Visited side of a visit.

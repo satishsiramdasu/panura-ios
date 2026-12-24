@@ -2,6 +2,7 @@ import SwiftUI
 import WebKit
 
 struct BrowserPreferencesView: View {
+    @AppStorage(SearchEngine.key) private var engine = SearchEngine.brave.rawValue
     /// Read by WebViewContainer at web-view creation.
     @AppStorage("ad_block") private var adBlock = true
     @AppStorage("auto_play_click") private var autoPlayClick = true
@@ -39,6 +40,13 @@ struct BrowserPreferencesView: View {
 
     var body: some View {
         SettingsList {
+            SettingsSection {
+                SettingsMenuRow(
+                    icon: "magnifyingglass", title: "Search engine",
+                    note: "Looks up what you type, and completes it as you type", first: true,
+                    choices: SearchEngine.allCases.map { ($0.label, $0.rawValue) }, selection: $engine
+                )
+            }
             SettingsSection(title: "Privacy") {
                 GlassSwitchRow(
                     icon: "shield.lefthalf.filled", title: "Hide distractions",

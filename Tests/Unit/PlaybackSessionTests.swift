@@ -150,17 +150,6 @@ final class PlaybackSessionTests: XCTestCase {
         ))
     }
 
-    func testTheStartPageIsNoPageToGoBackTo() {
-        for address in [
-            "https://www.google.com/", "https://www.google.com", "https://www.google.com/?gws_rd=ssl",
-            "https://google.co.in/?zx=1", "https://www.google.com/webhp?hl=en",
-        ] { XCTAssertTrue(WebViewContainer.isStartPage(URL(string: address)!), address) }
-        for address in [
-            "https://www.google.com/search?q=film", "https://maps.google.com/", "https://example.com/",
-            "https://notgoogle.com/",
-        ] { XCTAssertFalse(WebViewContainer.isStartPage(URL(string: address)!), address) }
-    }
-
     /// For looking at: picked and not, over the brightest frame there is.
     func testPictureOfASelection() throws {
         let bright = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 200)).image { page in

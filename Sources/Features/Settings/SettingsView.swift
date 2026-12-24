@@ -121,7 +121,7 @@ private struct SettingsRoot: View {
             SettingsSection {
                 SettingsPageRow(
                     screen: .browser, title: "Web Browser",
-                    note: "Hide distractions, desktop mode, clear data", icon: "globe", first: true
+                    note: "Search engine, hide distractions, clear data", icon: "globe", first: true
                 )
                 SettingsPageRow(
                     screen: .localVideos, title: "Internal Storage",
@@ -203,7 +203,7 @@ private struct SettingsRoot: View {
             "gesture_seek", "gesture_brightness", "gesture_volume", "gesture_zoom",
             "gesture_double_tap", "gesture_long_press", "gesture_sensitivity",
             "mark_last_played", "show_extension", "videos_layout", "player_engine_mode",
-            "auto_play_click", "block_page_fullscreen", "ad_block",
+            "auto_play_click", "block_page_fullscreen", "ad_block", SearchEngine.key,
             "desktop_mode_default", "detection_enabled",
             // Every site's own too: defaults that left one site with detection
             // off would not be defaults.
