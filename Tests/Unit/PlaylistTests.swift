@@ -252,7 +252,54 @@ final class PlaylistTests: XCTestCase {
         XCTAssertEqual(browser.entries.map(\.name), ["Films", "clip.mp4"], browser.failure ?? "")
 
         let clip = try XCTUnwrap(browser.entries.last)
-        let item = NetworkBrowser.item(for: clip)
+        let lasts = await length(of: NetworkBrowser.item(for: clip))
+        XCTAssertEqual(lasts, "0:40")
+
+        browser.enter(try XCTUnwrap(browser.entries.first))
+        await until(30) { !browser.isLoading }
+        XCTAssertEqual(browser.entries.map(\.name), ["film.mp4"], browser.failure ?? "")
+    }
+
+    /// A NAS that has stopped its disks lets nobody in for six seconds.
+    func testASleepingNFSServerIsWaitedFor() async throws {
+        guard ProcessInfo.processInfo.environment["NFS_SERVER"] != nil else {
+            throw XCTSkip("no NFS server on this Mac")
+        }
+        var nas = NetworkServer()
+        nas.scheme = .nfs
+        nas.host = "127.0.0.1"
+        nas.path = "/sleepy-folder"
+        let browser = NetworkBrowser.shared
+        defer { browser.close() }
+        browser.open(nas, password: "")
+        await until(30) { !browser.isLoading }
+        XCTAssertEqual(browser.entries.map(\.name), ["Films", "clip.mp4"], browser.failure ?? "")
+
+        let film = try XCTUnwrap(URL(string: "nfs://127.0.0.1/sleepy-film/clip.mp4"))
+        let lasts = await length(of: MediaItem(title: "clip", url: film, isLocal: false))
+        XCTAssertEqual(lasts, "0:40")
+    }
+
+    /// Asked again only when the time ran out, and only for as long as promised.
+    func testOnlyASlowNFSServerIsAskedAgain() throws {
+        let nfs = try XCTUnwrap(URL(string: "nfs://nas/media/"))
+        let smb = try XCTUnwrap(URL(string: "smb://nas/media/"))
+        let start = Date()
+        func again(_ url: URL, last: Double, now: Double) -> Bool {
+            SlowNFS.deservesAnother(
+                url, firstAskedAt: start, askedAt: start.addingTimeInterval(last),
+                now: start.addingTimeInterval(now)
+            )
+        }
+        XCTAssertTrue(again(nfs, last: 0, now: 6))
+        XCTAssertTrue(again(nfs, last: 6, now: 12))
+        XCTAssertFalse(again(nfs, last: 0, now: 0.2), "it said no")
+        XCTAssertFalse(again(nfs, last: 12, now: 21), "twenty seconds are up")
+        XCTAssertFalse(again(smb, last: 0, now: 6), "nothing wrong with the others")
+    }
+
+    /// Plays it with VLC and says how long it is.
+    private func length(of item: MediaItem) async -> String {
         let model = VLCPlayerModel()
         let view = model.makeVideoView()
         view.frame = CGRect(x: 0, y: 0, width: 400, height: 225)
@@ -265,11 +312,7 @@ final class PlaylistTests: XCTestCase {
         model.start(item: item, into: view)
         await until(40) { model.total != "0:00" || model.failure != nil }
         XCTAssertNil(model.failure, model.failureDetail ?? "")
-        XCTAssertEqual(model.total, "0:40")
-
-        browser.enter(try XCTUnwrap(browser.entries.first))
-        await until(30) { !browser.isLoading }
-        XCTAssertEqual(browser.entries.map(\.name), ["film.mp4"], browser.failure ?? "")
+        return model.total
     }
 
     private func until(_ seconds: Double, _ done: () -> Bool) async {

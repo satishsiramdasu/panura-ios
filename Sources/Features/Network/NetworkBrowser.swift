@@ -67,6 +67,8 @@ final class NetworkBrowser: NSObject, ObservableObject {
     /// see the note above, reason one.
     private var pending: VLCMedia?
     private var timeout: Task<Void, Never>?
+    /// When this folder was first asked for, and when it last was.
+    private var asked = (first: Date.distantPast, last: Date.distantPast)
 
     /// `VLCMediaParsingOptions.VLCMediaParse` — 0x01 in the header.
     ///
@@ -80,7 +82,7 @@ final class NetworkBrowser: NSObject, ObservableObject {
     /// Generous: a sleeping NAS spinning its disks up, or an FTP server that
     /// takes its time on PASV, is slow rather than broken. Shorter than this
     /// and the app gives up on servers that would have answered.
-    private static let patience = 20
+    private static let patience = Int(SlowNFS.patience)
 
     /// Not the shared one: that gives up after libVLC's own five seconds.
     ///
@@ -154,19 +156,13 @@ final class NetworkBrowser: NSObject, ObservableObject {
         entries = []
         failure = nil
         isLoading = true
+        asked.first = Date()
 
-        guard let media = VLCMedia(url: url) else {
+        guard ask(url) else {
             isLoading = false
             failure = "That address is not valid."
             return
         }
-        pending = media
-        // It answers to a delegate rather than a completion handler, which is
-        // why the browser is an NSObject.
-        //
-        // Returns a libvlc status that is only ever interesting when the
-        // parser is torn down, which is not something this does.
-        _ = parser.queue(media, options: Self.parseOnly)
 
         timeout = Task { [weak self] in
             // It says so itself when the time is up. This is for when it does not.
@@ -177,6 +173,19 @@ final class NetworkBrowser: NSObject, ObservableObject {
             self.failure = "The server did not answer. Check the address, "
                 + "the share name and whether it needs a username."
         }
+    }
+
+    private func ask(_ url: URL) -> Bool {
+        guard let media = VLCMedia(url: url) else { return false }
+        pending = media
+        asked.last = Date()
+        // It answers to a delegate rather than a completion handler, which is
+        // why the browser is an NSObject.
+        //
+        // Returns a libvlc status that is only ever interesting when the
+        // parser is torn down, which is not something this does.
+        _ = parser.queue(media, options: Self.parseOnly)
+        return true
     }
 
     private func cancel() {
@@ -245,6 +254,13 @@ extension NetworkBrowser: VLCMediaParserDelegate {
             // has already moved on from.
             guard media === self.pending else { return }
             guard status == .done else {
+                var status = status
+                if status == .failed, let url = self.levels.last?.url {
+                    if SlowNFS.deservesAnother(
+                        url, firstAskedAt: self.asked.first, askedAt: self.asked.last
+                    ), self.ask(url) { return }
+                    if SlowNFS.ranOut(url, askedAt: self.asked.last) { status = .timeout }
+                }
                 self.timeout?.cancel()
                 self.timeout = nil
                 self.pending = nil

@@ -110,6 +110,8 @@ final class VLCPlayerModel: NSObject, ObservableObject {
     /// One relay retry per item; a second would loop on a stream that is simply
     /// dead.
     private var relayRetryUsed = false
+    /// When this item was first opened, and when it last was: see `SlowNFS`.
+    private var asked = (first: Date.distantPast, last: Date.distantPast)
     private var observersAdded = false
 
     // Resume-from-position bookkeeping.
@@ -257,6 +259,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         // A fresh item gets a fresh relay-retry budget; the flags are per item,
         // not per player.
         relayRetryUsed = false; forceRelay = false
+        asked.first = Date()
 
         buildAndPlay()
         setupRemoteCommands()
@@ -318,6 +321,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
             resumeApplied = true
         }
         applySubtitleStyle(to: media)
+        asked.last = Date()
         player.media = media
         player.play()
         wantsPlayback = true
@@ -409,6 +413,16 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         ]).joined(separator: "|")
     }
 
+    /// Opens a file on a slow NFS server again. False when there is no point.
+    private func askSlowServerAgain() -> Bool {
+        guard let item, SlowNFS.deservesAnother(
+            item.url, firstAskedAt: asked.first, askedAt: asked.last
+        ) else { return false }
+        buffering = true
+        reopenPreservingPosition()
+        return true
+    }
+
     /// Re-opens through the relay after a direct attempt failed. Returns false
     /// when there is nothing left to try — already relayed, already retried, or
     /// no item at all — which is the caller's cue to report the failure.
@@ -452,6 +466,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         playlistDurationMs = 0
         pendingResumeSeconds = nil; resumeApplied = false
         relayRetryUsed = false; forceRelay = false
+        asked.first = Date()
         if resumeEnabled {
             let saved = UserDefaults.standard.double(forKey: Self.resumeKey(newItem.url))
             if saved > 15 { pendingResumeSeconds = saved }
@@ -1267,7 +1282,7 @@ extension VLCPlayerModel: VLCMediaPlayerDelegate {
                 // demuxer from MIME and extension, so a CDN that names its TS
                 // segments `.svg` — or serves a playlist as text/plain — fails
                 // direct and plays relayed.
-                if retryThroughRelay() { return }
+                if askSlowServerAgain() || retryThroughRelay() { return }
                 buffering = false
                 // libVLC reports one undifferentiated error state, with no code or
                 // cause, so the route it failed on is all there is to say.

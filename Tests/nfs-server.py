@@ -3,7 +3,11 @@
 # is why it has to be started with sudo.
 #
 #   sudo python3 Tests/nfs-server.py <folder> [export] [port]
-import os, socket, struct, sys, threading
+#
+# An export whose name begins with /sleepy is the same folder on a NAS that has
+# stopped its disks: the first to ask starts them, and nobody gets in for SPIN
+# seconds.
+import os, socket, struct, sys, threading, time
 
 ROOT = sys.argv[1]
 EXPORT = sys.argv[2] if len(sys.argv) > 2 else "/media"
@@ -68,11 +72,15 @@ def nfs(proc, a):
         return out + u32(0) + u32(1)
     return None
 
+SPIN = 6
+awake = {}   # export -> when its disks are up
 def mount(proc, a):
     if proc == 0: return b""
     if proc == 1:
-        path = a.string()
-        if path.rstrip("/") != EXPORT.rstrip("/"): return u32(2)
+        path = a.string().rstrip("/")
+        if path.startswith("/sleepy"):
+            time.sleep(max(0, awake.setdefault(path, time.time() + SPIN) - time.time()))
+        elif path != EXPORT.rstrip("/"): return u32(2)
         return u32(0) + opaque(fh_for(ROOT)) + u32(1) + u32(1)
     if proc == 3: return b""  # UMNT
     if proc == 5:  # EXPORT
