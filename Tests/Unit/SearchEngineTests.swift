@@ -15,6 +15,18 @@ final class SearchEngineTests: XCTestCase {
         with(.google) { XCTAssertEqual(SearchEngine.current, .google) }
     }
 
+    func testAnAddressIsOpenedAndWordsAreSearched() {
+        for (typed, opened) in [
+            ("example.com", "https://example.com"), (" www.example.com/a?b=c ", "https://www.example.com/a?b=c"),
+            ("httpbin.org/get", "https://httpbin.org/get"), ("192.168.1.5:8080", "https://192.168.1.5:8080"),
+            ("http://nas:8096/web", "http://nas:8096/web"), ("http://localhost:3000", "http://localhost:3000"),
+            ("HTTPS://Example.com", "HTTPS://Example.com"),
+        ] { XCTAssertEqual(BrowserModel.normalize(typed).absoluteString, opened, typed) }
+        for words in ["big buck bunny", "nas", "http", "http://", "what is example.com"] {
+            XCTAssertEqual(BrowserModel.normalize(words), SearchEngine.current.results(for: words), words)
+        }
+    }
+
     func testAFrontPageIsNoPageToGoBackTo() {
         for engine in SearchEngine.allCases { XCTAssertTrue(SearchEngine.isFrontPage(engine.home), engine.label) }
         for address in [

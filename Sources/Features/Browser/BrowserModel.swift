@@ -514,12 +514,16 @@ final class BrowserModel: ObservableObject {
     }
 
     /// Turn a raw address-bar string into a URL, defaulting to a web search.
+    ///
+    /// Written out with http:// it is an address whatever follows: a machine at
+    /// home may be called `http://nas:8096`, with no dot in it.
     static func normalize(_ text: String) -> URL {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        if trimmed.contains(" ") || !trimmed.contains(".") {
-            return SearchEngine.current.results(for: trimmed)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isWhole = ["http://", "https://"].contains { trimmed.lowercased().hasPrefix($0) }
+        if isWhole || trimmed.contains("."), !trimmed.contains(" "),
+           let url = URL(string: isWhole ? trimmed : "https://\(trimmed)"), url.host?.isEmpty == false {
+            return url
         }
-        if trimmed.hasPrefix("http") { return URL(string: trimmed)! }
-        return URL(string: "https://\(trimmed)")!
+        return SearchEngine.current.results(for: trimmed)
     }
 }
