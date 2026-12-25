@@ -41,7 +41,9 @@ final class StreamModel: ObservableObject {
     private let historyLimit = 20
 
     init() {
-        history = UserDefaults.standard.stringArray(forKey: historyKey) ?? []
+        let saved = UserDefaults.standard.stringArray(forKey: historyKey) ?? []
+        history = saved.map { FileSignIn.keeping($0) }
+        if history != saved { persist() }
         #if DEBUG
         if ScreenshotMode.isActive, ScreenshotMode.screen == "links-playlist" {
             let base = URL(string: "https://example.com/list.m3u")!
@@ -52,7 +54,8 @@ final class StreamModel: ObservableObject {
         #endif
     }
 
-    func remember(_ url: String) {
+    func remember(_ typed: String) {
+        let url = FileSignIn.keeping(typed)
         history.removeAll { $0 == url }
         history.insert(url, at: 0)
         if history.count > historyLimit { history = Array(history.prefix(historyLimit)) }
@@ -61,10 +64,12 @@ final class StreamModel: ObservableObject {
 
     func remove(_ url: String) {
         history.removeAll { $0 == url }
+        FileSignIn.forget(url)
         persist()
     }
 
     func clearHistory() {
+        history.forEach(FileSignIn.forget)
         history = []
         persist()
     }

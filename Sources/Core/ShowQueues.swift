@@ -9,7 +9,7 @@ import Foundation
 /// get their next episode too, without knowing anything about shows.
 ///
 /// Nothing reaches the disk until an episode has really been watched (`keep`),
-/// and then only web addresses: a file server's carries its sign-in.
+/// and then only web addresses: a file server's says who signs in to it.
 @MainActor
 final class ShowQueues {
     static let shared = ShowQueues()

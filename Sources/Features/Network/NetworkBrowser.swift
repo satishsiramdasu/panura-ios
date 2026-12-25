@@ -29,7 +29,7 @@ import VLCKit
 /// 3. **Never pass `VLCMediaDoInteract`.** It makes libVLC ask for credentials
 ///    through its dialog API, and with no `VLCDialogProvider` installed the
 ///    parse waits for an answer that never comes. Credentials go in the URL
-///    instead — see `NetworkServer.url(password:path:)`.
+///    instead — see `FileSignIn.signed`.
 /// 4. **The options are passed by raw value on purpose.** `VLCMediaParsingOptions`
 ///    is an alpha `NS_OPTIONS` whose Swift case names depend on how the importer
 ///    strips the shared prefix; the numbers are in the header and cannot be
@@ -106,8 +106,8 @@ final class NetworkBrowser: NSObject, ObservableObject {
     // MARK: opening
 
     /// Opens a server at its start path.
-    func open(_ server: NetworkServer, password: String) {
-        guard let url = server.url(password: password) else {
+    func open(_ server: NetworkServer) {
+        guard let url = server.url else {
             failure = "That address is not valid."
             return
         }
@@ -176,7 +176,7 @@ final class NetworkBrowser: NSObject, ObservableObject {
     }
 
     private func ask(_ url: URL) -> Bool {
-        guard let media = VLCMedia(url: url) else { return false }
+        guard let media = VLCMedia(url: FileSignIn.signed(url)) else { return false }
         pending = media
         asked.last = Date()
         // It answers to a delegate rather than a completion handler, which is
@@ -212,7 +212,7 @@ final class NetworkBrowser: NSObject, ObservableObject {
             guard directory || Self.playable.contains(url.pathExtension.lowercased()) else {
                 continue
             }
-            found.append(Entry(name: name, url: url, isDirectory: directory))
+            found.append(Entry(name: name, url: FileSignIn.bare(url), isDirectory: directory))
         }
         finish(with: found)
     }
@@ -235,9 +235,8 @@ final class NetworkBrowser: NSObject, ObservableObject {
 
     /// What the player is handed.
     ///
-    /// The URL already carries the credentials, so nothing further is needed —
-    /// and nothing further is stored. It is pinned to VLC by scheme, because
-    /// AVPlayer cannot open any of these — see `PlayerEngineKind.needsVLC`.
+    /// Pinned to VLC by scheme, because AVPlayer cannot open any of these: see
+    /// `PlayerEngineKind.needsVLC`.
     static func item(for entry: Entry) -> MediaItem {
         MediaItem(
             title: entry.name,

@@ -470,6 +470,41 @@ final class BrowsingStore: ObservableObject {
             }
             UserDefaults.standard.set(true, forKey: purgeKey)
         }
+
+        // Once: a file server's address used to be saved with its password in it.
+        let signInKey = "home_sign_ins_in_keychain"
+        if !UserDefaults.standard.bool(forKey: signInKey) {
+            moveSignIns()
+            UserDefaults.standard.set(true, forKey: signInKey)
+        }
+    }
+
+    /// Takes file-server passwords out of everything saved, and to the Keychain.
+    func moveSignIns() {
+        func moved<Entry>(_ entries: [Entry], _ url: WritableKeyPath<Entry, String>) -> [Entry] {
+            var seen: Set<String> = []
+            return entries.compactMap { entry in
+                var entry = entry
+                entry[keyPath: url] = FileSignIn.keeping(entry[keyPath: url])
+                return seen.insert(entry[keyPath: url]).inserted ? entry : nil
+            }
+        }
+        resumes = moved(resumes, \.url)
+        watchLater = moved(watchLater, \.url)
+        watchedLog = moved(watchedLog, \.url)
+        watchedIndex = Set(watchedLog.map(\.url))
+        persistResumes()
+        persistWatchLater()
+        persistWatched()
+        let defaults = UserDefaults.standard
+        let prefix = ResumePosition.key("")
+        for (key, seconds) in defaults.dictionaryRepresentation() where key.hasPrefix(prefix) {
+            let url = String(key.dropFirst(prefix.count))
+            let bare = FileSignIn.keeping(url)
+            guard bare != url else { continue }
+            defaults.set(seconds, forKey: ResumePosition.key(bare))
+            defaults.removeObject(forKey: key)
+        }
     }
 
     /// First run after the split: derive the tally from whatever history the

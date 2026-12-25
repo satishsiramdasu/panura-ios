@@ -303,7 +303,7 @@ struct StreamView: View {
         }
         // Pasted links and .m3u entries commonly carry the gate as
         // `…/master.m3u8#referer=https%3A%2F%2Fsite.com`.
-        let (url, fragmentReferer) = RefererFragment.split(raw)
+        let (url, fragmentReferer) = RefererFragment.split(FileSignIn.keeping(raw))
         var headers = self.headers
         if let fragmentReferer { headers["Referer"] = fragmentReferer }
 

@@ -309,7 +309,7 @@ struct HomeView: View {
     }
 
     static func open(_ server: NetworkServer) {
-        NetworkBrowser.shared.open(server, password: NetworkServerStore.shared.password(for: server))
+        NetworkBrowser.shared.open(server)
         Shell.shared.open(.source)
     }
 

@@ -220,16 +220,79 @@ final class PlaylistTests: XCTestCase {
         server.host = "192.168.1.5"
         let expected: [(NetworkServer.Scheme, String, Int?, String, String)] = [
             (.smb, "Movies", nil, "", "smb://192.168.1.5/Movies/"),
-            (.smb, "/My Films/New/", nil, "me", "smb://me:p%40ss@192.168.1.5/My%20Films/New/"),
+            (.smb, "/My Films/New/", nil, "me", "smb://me@192.168.1.5/My%20Films/New/"),
             (.ftp, "/pub", 2121, "", "ftp://192.168.1.5:2121/pub/"),
-            (.sftp, "/", 22, "me", "sftp://me:p%40ss@192.168.1.5/"),
+            (.sftp, "/", 22, "me", "sftp://me@192.168.1.5/"),
             (.sftp, "", nil, "", "sftp://192.168.1.5/"),
             (.nfs, "/volume1/video", nil, "me", "nfs://192.168.1.5/volume1/video/"),
         ]
         for (scheme, path, port, user, address) in expected {
             (server.scheme, server.path, server.port, server.user) = (scheme, path, port, user)
-            XCTAssertEqual(server.url(password: "p@ss")?.absoluteString, address)
+            XCTAssertEqual(server.url?.absoluteString, address)
         }
+    }
+
+    func testAServersPasswordIsOnlyInTheAddressLibVLCOpens() throws {
+        let store = NetworkServerStore.shared
+        var nas = NetworkServer()
+        (nas.scheme, nas.host, nas.user) = (.sftp, "nas-\(UUID().uuidString).invalid", "me@home")
+        store.save(nas, password: "p@ss/1")
+        defer { store.remove(nas) }
+        guard store.password(for: nas) == "p@ss/1" else { throw XCTSkip("no Keychain here") }
+        let host = nas.host
+
+        let film = try XCTUnwrap(URL(string: "sftp://me%40home@\(host)/films/a%20b.mkv"))
+        let opened = "sftp://me%40home:p%40ss%2F1@\(host)/films/a%20b.mkv"
+        XCTAssertEqual(FileSignIn.signed(film).absoluteString, opened)
+        XCTAssertEqual(FileSignIn.bare(try XCTUnwrap(URL(string: opened))), film)
+        // As listed by a libVLC that leaves out who asked, or says the port.
+        for listed in ["sftp://\(host)/films/a%20b.mkv", "SFTP://me%40home@\(host)/films/a%20b.mkv"] {
+            XCTAssertEqual(FileSignIn.bare(try XCTUnwrap(URL(string: listed))), film)
+        }
+        let port = try XCTUnwrap(URL(string: "sftp://\(host):22/films/"))
+        XCTAssertEqual(FileSignIn.signed(port).absoluteString, "sftp://me%40home:p%40ss%2F1@\(host):22/films/")
+        // Another server, another person and another kind of address are not its business.
+        for other in ["sftp://\(host):2222/a.mkv", "sftp://you@\(host)/a.mkv", "ftp://\(host)/a.mkv",
+                      "https://me:secret@\(host)/a.mkv", "nfs://\(host)/a.mkv"] {
+            XCTAssertEqual(FileSignIn.signed(try XCTUnwrap(URL(string: other))).absoluteString, other)
+        }
+    }
+
+    func testAPasswordInATypedOrSavedAddressMovesToTheKeychain() throws {
+        let place = "nas-\(UUID().uuidString.lowercased()).invalid/films/one.mkv"
+        let typed = "ftp://me:s3cret%21@\(place)", bare = "ftp://me@\(place)"
+        XCTAssertEqual(FileSignIn.keeping(typed), bare)
+        defer { FileSignIn.forget(bare) }
+        XCTAssertEqual(FileSignIn.keeping("https://me:pw@example.com/a b.mkv"), "https://me:pw@example.com/a b.mkv")
+
+        // Saved by an earlier version, with everything that hangs on the address.
+        let store = BrowsingStore.shared
+        let film = MediaItem(title: "One", url: try XCTUnwrap(URL(string: typed)), isLocal: false)
+        store.beginWatching(film)
+        store.updateWatching(url: film.url, position: 300, duration: 3000)
+        store.markWatched(film)
+        store.addWatchLater(url: typed, title: "One")
+        ResumePosition.save(300, for: typed)
+        store.moveSignIns()
+        defer {
+            store.removeWatching(url: bare)
+            store.removeWatchLater(url: bare)
+            store.unmarkWatched(bare)
+        }
+        XCTAssertEqual(ResumePosition.seconds(bare), 300)
+        XCTAssertTrue(store.isWatchLater(bare))
+        let saved = UserDefaults.standard.dictionaryRepresentation()
+        let written = saved.map { key, value in
+            key + ((value as? Data).map { String(decoding: $0, as: UTF8.self) } ?? "\(value)")
+        }
+        XCTAssertFalse(written.contains { $0.contains("s3cret") })
+
+        guard !Keychain.get("address.ftp://me@\(place.prefix { $0 != "/" }):0").isEmpty else {
+            throw XCTSkip("no Keychain here")
+        }
+        XCTAssertEqual(FileSignIn.signed(try XCTUnwrap(URL(string: bare))).absoluteString, typed)
+        FileSignIn.forget(bare)
+        XCTAssertEqual(FileSignIn.signed(try XCTUnwrap(URL(string: bare))).absoluteString, bare)
     }
 
     /// Tests/nfs-server.py, which the workflow starts beside the simulator.
@@ -240,11 +303,11 @@ final class PlaylistTests: XCTestCase {
         nas.path = "/media"
         // Left over from another kind: NFS has nobody to give them to.
         nas.user = "somebody"
-        XCTAssertEqual(nas.url(password: "secret")?.absoluteString, "nfs://127.0.0.1/media/")
+        XCTAssertEqual(nas.url?.absoluteString, "nfs://127.0.0.1/media/")
 
         let browser = NetworkBrowser.shared
         defer { browser.close() }
-        browser.open(nas, password: "")
+        browser.open(nas)
         await until(30) { !browser.isLoading }
         if browser.entries.isEmpty, ProcessInfo.processInfo.environment["NFS_SERVER"] == nil {
             throw XCTSkip("no NFS server on this Mac")
@@ -271,7 +334,7 @@ final class PlaylistTests: XCTestCase {
         nas.path = "/sleepy-folder"
         let browser = NetworkBrowser.shared
         defer { browser.close() }
-        browser.open(nas, password: "")
+        browser.open(nas)
         await until(30) { !browser.isLoading }
         XCTAssertEqual(browser.entries.map(\.name), ["Films", "clip.mp4"], browser.failure ?? "")
 

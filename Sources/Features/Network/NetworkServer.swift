@@ -80,34 +80,23 @@ struct NetworkServer: Codable, Identifiable, Hashable {
     /// Where the password is kept. The record itself never holds one.
     var credentialKey: String { id.uuidString }
 
-    /// The URL libVLC is given, credentials included.
-    ///
-    /// libVLC takes the password in the URL. The alternative is its dialog
-    /// callback, which means installing a `VLCDialogProvider` and answering a
-    /// prompt we would have to draw ourselves — and if nothing answers it, the
-    /// parse never returns. Credentials in the URL is the quieter path, and the
-    /// URL is built here rather than being kept anywhere.
-    ///
-    /// Percent-encoded against `urlUserAllowed`, so a password with an `@` or a
-    /// `/` in it does not rewrite the host.
-    func url(password: String, path overridePath: String? = nil) -> URL? {
+    /// The folder it starts in. Without the password, which `FileSignIn` puts in
+    /// when libVLC opens it.
+    var url: URL? {
         var text = scheme.rawValue + "://"
-        if scheme.signsIn, !user.isEmpty {
-            text += Self.escape(user)
-            if !password.isEmpty { text += ":" + Self.escape(password) }
-            text += "@"
-        }
+        if scheme.signsIn, !user.isEmpty { text += Self.escape(user) + "@" }
         text += host
         if let port, port != scheme.defaultPort { text += ":\(port)" }
 
         // A directory URL has to end in a slash or libVLC may try to open it as
         // a file and come back with nothing rather than a listing.
         text += "/"
-        for folder in (overridePath ?? path).split(separator: "/") { text += Self.escape(folder) + "/" }
+        for folder in path.split(separator: "/") { text += Self.escape(folder) + "/" }
         return URL(string: text)
     }
 
-    private static func escape(_ value: some StringProtocol) -> String {
+    /// So that an `@` or a `/` in a name or a password does not rewrite the host.
+    static func escape(_ value: some StringProtocol) -> String {
         String(value).addingPercentEncoding(withAllowedCharacters: .urlUserAllowed)
             ?? String(value)
     }

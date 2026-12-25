@@ -327,7 +327,7 @@ struct SourceOptions: View {
             let changed = server
             NetworkServerStore.shared.save(changed, password: password)
             if NetworkBrowser.shared.server?.id == changed.id {
-                NetworkBrowser.shared.open(changed, password: password)
+                NetworkBrowser.shared.open(changed)
             }
         }
         close(nil)

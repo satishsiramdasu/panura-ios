@@ -302,7 +302,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
             : sourceURL
         playedThroughRelay = relay
 
-        guard let media = VLCMedia(url: playURL) else {
+        guard let media = VLCMedia(url: FileSignIn.signed(playURL)) else {
             buffering = false
             failure = "This stream could not be opened."
             return
