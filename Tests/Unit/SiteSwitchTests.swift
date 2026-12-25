@@ -48,7 +48,9 @@ final class SiteSwitchTests: XCTestCase {
         case "/hop" where isOwn == isDesktop:
             return reply("<script>location.replace('\(other)/hop')</script>")
         default:
-            return reply("<script src=/advert.js></script><p id=done>\(agent)</p>")
+            return reply("""
+            <script src=/advert.js></script><div class="mobile-promo x">Get it</div><p id=done>\(agent)</p>
+            """)
         }
     }
 
@@ -115,6 +117,24 @@ final class SiteSwitchTests: XCTestCase {
         }
         XCTFail("\(site) did not load")
         throw NotLoaded()
+    }
+
+    /// Brave's "Get Brave Browser", with `localhost` for Brave.
+    func testABannerIsHiddenOnItsOwnSiteOnly() async throws {
+        let real = await ContentBlocker.clutterList
+        XCTAssertNotNil(real)
+        let list = await ContentBlocker.compileJSON(
+            identifier: "test-clutter",
+            json: ContentBlocker.hiding([(site: "localhost", selector: ".mobile-promo")])
+        )
+        let browser = Browser(rules: try XCTUnwrap(list))
+        let ask = "getComputedStyle(document.querySelector('.mobile-promo')).display"
+        for (site, expected) in [(own!, "none"), (plain!, "block")] {
+            browser.model.load(site.absoluteString)
+            _ = try await page(on: site, in: browser)
+            let display = try await browser.web.evaluateJavaScript(ask) as? String
+            XCTAssertEqual(display, expected, "\(site)")
+        }
     }
 
     func testAdvertsAreHiddenSiteBySite() async throws {

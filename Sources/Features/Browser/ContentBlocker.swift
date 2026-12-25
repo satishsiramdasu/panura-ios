@@ -35,6 +35,27 @@ enum ContentBlocker {
         }
     }
 
+    /// What single sites put over their own pages.
+    private static let clutter = [
+        // "Get Brave Browser", over the results.
+        (site: "search.brave.com", selector: ".mobile-promo"),
+    ]
+
+    static var clutterList: WKContentRuleList? {
+        get async { await compileJSON(identifier: "panura-clutter", json: hiding(clutter)) }
+    }
+
+    static func hiding(_ clutter: [(site: String, selector: String)]) -> String {
+        let rules: [[String: Any]] = clutter.map {
+            [
+                "trigger": ["url-filter": ".*", "if-domain": [$0.site]],
+                "action": ["type": "css-display-none", "selector": $0.selector],
+            ]
+        }
+        let data = try? JSONSerialization.data(withJSONObject: rules)
+        return data.flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    }
+
     /// Return an already-compiled list from disk without rebuilding, if present.
     @MainActor
     static func cached(identifier: String = baseIdentifier) async -> WKContentRuleList? {

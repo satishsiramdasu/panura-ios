@@ -35,6 +35,10 @@ enum FilterListUpdater {
 
         var lists: [WKContentRuleList] = []
 
+        // 0) Our own few, compiled every time: the others are kept for a day, and
+        // an update of the app would wait that long.
+        if let clutter = await ContentBlocker.clutterList { lists.append(clutter) }
+
         // 1) Static base + daily oisd domains.
         if let base = await baseList(stale: stale) { lists.append(base) }
 
@@ -53,7 +57,7 @@ enum FilterListUpdater {
             }
         }
 
-        if stale, !lists.isEmpty {
+        if stale, lists.count > 1 {
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastFetchKey)
         }
         return lists
