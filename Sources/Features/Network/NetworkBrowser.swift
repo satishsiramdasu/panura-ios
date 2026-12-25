@@ -80,7 +80,14 @@ final class NetworkBrowser: NSObject, ObservableObject {
     /// Generous: a sleeping NAS spinning its disks up, or an FTP server that
     /// takes its time on PASV, is slow rather than broken. Shorter than this
     /// and the app gives up on servers that would have answered.
-    private static let patience: Duration = .seconds(20)
+    private static let patience = 20
+
+    /// Not the shared one: that gives up after libVLC's own five seconds.
+    private lazy var parser: VLCMediaParser = {
+        let parser = VLCMediaParser(library: VLCLibrary.shared(), timeout: Int32(Self.patience * 1000))
+        parser.delegate = self
+        return parser
+    }()
 
     /// What is worth showing. Everything else on a server — documents,
     /// archives, a thousand photos — is noise on a screen that exists to find
@@ -151,17 +158,16 @@ final class NetworkBrowser: NSObject, ObservableObject {
             return
         }
         pending = media
-        // One shared parser for the app. Nothing else in Panura parses media,
-        // so taking its delegate is safe — and it is a delegate rather than a
-        // completion handler, which is why the browser is an NSObject.
-        let parser = VLCMediaParser.shared()
-        parser.delegate = self
+        // It answers to a delegate rather than a completion handler, which is
+        // why the browser is an NSObject.
+        //
         // Returns a libvlc status that is only ever interesting when the
         // parser is torn down, which is not something this does.
         _ = parser.queue(media, options: Self.parseOnly)
 
         timeout = Task { [weak self] in
-            try? await Task.sleep(for: Self.patience)
+            // It says so itself when the time is up. This is for when it does not.
+            try? await Task.sleep(for: .seconds(Self.patience + 3))
             guard let self, !Task.isCancelled, self.isLoading else { return }
             self.isLoading = false
             self.pending = nil
@@ -173,7 +179,7 @@ final class NetworkBrowser: NSObject, ObservableObject {
     private func cancel() {
         timeout?.cancel()
         timeout = nil
-        if let pending { VLCMediaParser.shared().cancelParsing(for: pending) }
+        if let pending { parser.cancelParsing(for: pending) }
         pending = nil
         isLoading = false
     }

@@ -90,10 +90,10 @@ jobs:
           echo "SIMULATOR=$id" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$id" -b
           cores=$(sysctl -n hw.ncpu)
-          for n in $(seq 1 30); do
+          for n in $(seq 1 48); do
             load=$(sysctl -n vm.loadavg | awk '{print int($2)}')
             echo "load $load on $cores cores"
-            [ "$load" -lt "$cores" ] && break
+            [ "$load" -lt $((cores * 8)) ] && break
             sleep 10
           done
 
