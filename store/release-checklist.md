@@ -124,10 +124,9 @@ no rule matches anywhere.
 
 ## Decide before submitting
 
-- **Ads.** `FeatureFlags.adsEnabled` is `false`. Shipping with it false is the
-  simplest first submission: no advertising data in the privacy label and no
-  ATT prompt to be questioned. Turning ads on later needs a new label and
-  `NSPrivacyTracking: true`, which is an ordinary update.
+- **Ads.** On since 1.1, non-personalised only, so no ATT prompt and
+  `NSPrivacyTracking` stays false. The privacy label and the age-rating answer
+  have to say so: see App Privacy and Age rating in `app-store-listing.md`.
 - ~~**iPad.**~~ Decided: kept. `TARGETED_DEVICE_FAMILY` stays `1,2`, so the
   iPad layout needs a real test pass on the iPad before submitting, and 13" iPad
   screenshots are required.

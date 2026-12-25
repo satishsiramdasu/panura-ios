@@ -114,59 +114,69 @@ app reads, and it is not a Files-app player.
 ## Description (≤4000)
 
 ```
-Panura is a web browser and a video player in one. What plays on a page, what is
-already on your phone and what sits on your own media server open in the same
-player — full screen, free of the page's ads and pop-ups.
+Panura is a web browser and a video player in one. What plays on a page, what is already on your phone and what sits on your own server open in the same player — full screen, free of the page's ads and pop-ups.
 
-Browse to a page, press play, and Panura finds the stream the page is playing.
-Tap a link to a video file and Panura tells you what it is — type, size, length
-and picture — before you play or cast it. Or open your library or your own
-server, and get the same player, the same gestures and subtitles you can size,
-colour and re-encode until they are readable.
+Browse to a page, press play, and Panura finds the stream the page is playing. Tap a link to a video file and Panura tells you what it is — type, size, length and picture — before you play or cast it. Or open your library or your own server, and get the same player, the same gestures and subtitles you can size, colour and re-encode until they are readable.
 
 BUILT-IN BROWSER
 • Ad and pop-up blocking, so a page that opens six tabs opens none
 • Private mode that keeps nothing once you leave it
 • Desktop mode for sites that hide their player from phones
-• Bookmarks, history and Watch Later, with the address bar where your thumb is
-• Home shows where you left off, one tap from every section
+• Blocking and desktop mode are remembered for each site
+• Choose which search engine the address bar uses
+• Shortcuts, history and Watch Later, with the address bar where your thumb is
 
 YOUR PHONE'S VIDEOS
 • Every video in your photo library, in a grid or a list
-• Albums, search, and sorting by name, date or size
-• Length and file size on every row, and delete without leaving the app
+• Albums, search, and sorting by name, date or length
 • iCloud videos play too — Panura fetches them at full quality when you tap
+• Open a video from the Files app as well
 • Add any of them to Watch Later, beside the pages you saved
 
-MEDIA SERVERS
-• Browse the shares on your own network and play straight from them
-• Open your own playlists and keep them a tap away
+YOUR OWN SERVERS
+• Browse the file servers on your own network and play straight from them: SMB, SFTP, FTP and NFS
+• Open your own playlists, group by group, and keep them a tap away
 
 THE PLAYER
 • Plays what other players refuse: HLS, MP4, MKV, AVI, and more
 • Gestures for seek, brightness, volume and hold-to-speed
-• Scrub previews and chapters, so you land where you meant to
+• Scrub previews and chapters where the video has them
 • Pinch to zoom and move the picture inside the frame
-• Subtitle control that goes past on and off: size, font, colour, outline,
-  background, and the character encoding that fixes garbled non-English files
+• Subtitle control that goes past on and off: size, font, colour, outline, position, and the character encoding that fixes garbled non-English files
 • Audio and subtitle track switching, with sidecar subtitles found on the page
+• Goes on to the next episode of a show, if you want it to
 • Picture in Picture, so the video follows you out of the app
 • Background audio, resume where you left off, and a sleep timer
 
 PLAY ON TV
 • Cast to a Chromecast, or to Panura on an Android TV
-• Panura TV shows the title and poster, and remembers your audio language
+• Or to a web browser on another screen: open cast.panura.app there and enter the code it shows
+• Videos from your phone start while they are still being prepared
 • Discovery runs on your own network and stops when you leave the screen
+
+THE LOOK
+• One bar at the bottom of every section, where your thumb is
+• Glossy or flat, with an extra dark background if you like
 
 WHAT PANURA DOES NOT DO
 • No account, ever. Nothing to sign up for
-• No ad tracking. Your history, bookmarks and resume positions stay on the
-  device and are deleted with the app
-• YouTube and its domains are deliberately excluded
+• No ad tracking. Panura is free and shows ads, never personalised ones. Your history, shortcuts and resume positions stay on the device and are deleted with the app
+• YouTube is deliberately left out of video detection
 
-Panura is a player and a browser. It hosts no content of its own, indexes
-nothing, and only ever opens the pages you ask it to.
+Panura is a player and a browser. It hosts no content of its own, indexes nothing, and only ever opens the pages you ask it to.
 ```
+
+**One line per paragraph and per bullet, on purpose.** The store keeps every line
+break it is given: 1.1 was pasted from wrapped text and its live page breaks in
+the middle of sentences.
+
+**Rewritten for 4.0, 2026-12-25, and checked against the code.** Three lines of
+the old text were no longer true: *bookmarks* are called shortcuts, the library
+sorts by name, date or **length** and never by size, and file size is in a
+video's Info panel, not on every row. The equaliser is left out because only the
+VLC engine has one. "Videos from your phone start while they are still being
+prepared" is `LocalStream.swift`; **try it on a real Chromecast before
+submitting**, and drop the line if it does not hold.
 
 **Do not write that the web "hides" video.** The opening line said so on
 2026-09-23 and was replaced the same day. Two reasons, the second the real one:
@@ -201,10 +211,11 @@ bottom for the library. The section moved above THE PLAYER and grew, but every
 bullet is held to what `LocalVideosModel` actually does, which is `PHAsset` and
 nothing else:
 
-- **No Files-app support.** No `CFBundleDocumentTypes`, no
-  `LSSupportsOpeningDocumentsInPlace`, no `UIFileSharingEnabled`, no document
-  picker, no share extension. Panura is not in Files' "Open in" sheet.
-- **So MKV and AVI stay in the stream list, not the library list.** iOS Photos
+- **Files: opening only.** Internal Storage has a button that opens one video
+  through the system's document picker (`fileImporter`), which is what the
+  listing claims. There is still no `CFBundleDocumentTypes` and no share
+  extension, so Panura is not in Files' "Open in" sheet: do not claim that.
+- **MKV and AVI stay in the stream list, not the library list.** iOS Photos
   will not import either container, so on the local side the app sees
   MP4/MOV/HEVC. "Plays what other players refuse: HLS, MP4, MKV, AVI" is true of
   what it *plays*; it must not be re-used as a claim about your own files.
@@ -214,11 +225,6 @@ nothing else:
   for the Videos tab specifically.
 - **iCloud is claimed** because `isNetworkAccessAllowed` is true on both resolve
   paths and `copyOriginal` writes the full-size resource.
-
-Adding Files import would make the local player real and is the single change
-that would most improve both this section and the Guideline 5.2.3 position —
-substantial functionality that is not "browse to a site and grab the stream".
-Deferred past 1.0 by decision.
 
 ## What's New (first release)
 
@@ -243,17 +249,26 @@ same release is the kind of thing reviewers notice.
 ## What's New (4.0)
 
 ```
-Panura is now version 4.0, the same as Panura on Android.
+A new look, and a lot more to play.
 
+• New design: a cleaner Home, one bar at the bottom of every section, and a choice of glossy or flat
+• Cast to a web browser on another screen: open cast.panura.app there and enter the code
+• Videos from your phone start on the TV much sooner
+• Goes on to the next episode of a show
+• Choose your search engine. Ad blocking and desktop mode now stick to each site
+• New player menus, and you can set where subtitles sit
 • Tap a link to a video file and see what it is before you play or cast it
-• A new header with a Home button and Downloads one tap away
-• The found-videos sheet shows length, size and quality on one tidy row
-• Casting to Panura TV sends the page's title and poster
-• Scrub previews appear instantly anywhere on the timeline
-• Cast remembers the audio language you chose on your TV
-• Home shows where you left off, and the app always opens there
-• Smoother playback with a longer buffer, plus fixes
+• Playlists have groups and Watch Later, and NFS file servers open too
+• Continue Watching shows a picture for videos on your phone
+• Fixes for Crop, swiping back and slow file servers
 ```
+
+Written against **1.1, the version people have**, not against the builds in
+between: SMB, SFTP, playlists and chapters were already in 1.1, so only what was
+added to them is news. Do not name Android here. The old text opened with "the
+same as Panura on Android", and guideline 2.3.10 rejects metadata that points at
+another mobile platform. "Panura on an Android TV" in the description is a
+device it casts to, and has been through review twice.
 
 Keep it in step with the `ios` changelog in `version.json` (panura repo), added
 after 4.0 is live. Save is left out of What's New, the description and the
@@ -261,23 +276,29 @@ screenshots on purpose: it is in the review notes, not the pitch.
 
 ## App Privacy (the nutrition label)
 
-Firebase Crashlytics and Analytics are in the app, so the answer is **not**
-"Data Not Collected". App Store Connect → App Privacy → Get Started → **Yes, we
-collect data from this app**, then tick exactly these seven:
+Firebase Crashlytics and Analytics are in the app, and since 1.1 so are AdMob
+ads, so the answer is **not** "Data Not Collected". This is what the App Store
+page showed on 2026-12-25, none of it linked to the user, none of it used for
+tracking:
 
-**Answered 2026-09-23.** Seven types, none linked, none used for tracking.
-`Resources/PrivacyInfo.xcprivacy` declares the same seven with the same
-purposes — change one, change the other, or the binary and the listing disagree.
+| Category → type | Purposes answered |
+|---|---|
+| Diagnostics → Crash Data | App Functionality |
+| Diagnostics → Other Diagnostic Data | App Functionality, Analytics, Third-Party Advertising |
+| Usage Data → Product Interaction | Analytics, Third-Party Advertising |
+| Usage Data → Advertising Data | Third-Party Advertising |
+| Usage Data → Search History | App Functionality |
+| Identifiers → Device ID | Analytics, Third-Party Advertising |
+| Location → Coarse Location | Analytics, Third-Party Advertising |
+| User Content → Customer Support | App Functionality |
 
-| Category → type | Purpose | Linked to the user | Used for tracking |
-|---|---|---|---|
-| Diagnostics → Crash Data | App Functionality | No | No |
-| Diagnostics → Other Diagnostic Data | App Functionality, Analytics | No | No |
-| Usage Data → Product Interaction | Analytics | No | No |
-| Usage Data → Search History | App Functionality | No | No |
-| Identifiers → Device ID | Analytics | No | No |
-| Location → Coarse Location | Analytics | No | No |
-| User Content → Customer Support | App Functionality | No | No |
+`Resources/PrivacyInfo.xcprivacy` declares what the app and Firebase collect. The
+advertising rows are declared by the ad kit's own manifest inside
+`GoogleMobileAds.framework`, and Apple reads the two together.
+
+⚠️ **Check this table against Google's current list with every release that
+updates the ad kit**, 4.0 included:
+https://developers.google.com/admob/ios/privacy/data-disclosure
 
 **Crash Data is App Functionality, not Analytics.** Apple's Analytics purpose is
 about evaluating *user behaviour*; a crash log measures software stability, and
@@ -294,17 +315,17 @@ SDK, so neither appeared in any vendor's manifest and both were missing:
   and Report is offered in the site panel, on Home and in the drawer. Declared
   rather than argued. No name, email or device id is in the payload, which is
   also why it cannot be replied to.
-- **Search History** — what is typed in the address bar goes to Google's suggest
-  endpoint to be completed. No cookies, no identifier, and `SearchSuggestions`
-  refuses to send anything containing `://` or beginning `www.`, so an address
-  never leaves the device — only a search term. The judgment call: Google is not
-  an SDK whose code was added, which is a reading under which this need not be
+- **Search History** — what is typed in the address bar goes to the search engine
+  the user chose, to be completed and looked up: Brave unless they change it, or
+  Google, DuckDuckGo or Bing (`SearchEngine.swift`). Anything containing `://` or
+  beginning `www.` is never sent to be completed. The judgment call: a search
+  engine is not an SDK whose code was added, a reading under which this need not be
   declared. Declared anyway, because under-declaring is the failure Apple acts
   on.
 
 **Browsing History is deliberately NOT declared.** The only URL that ever leaves
 the device is the one page a user knowingly attaches to a report, which is
-customer-support data. Bookmarks, history, Watch Later and resume points stay in
+customer-support data. Shortcuts, history, Watch Later and resume points stay in
 `UserDefaults`.
 
 What each one is:
@@ -513,7 +534,7 @@ content of its own — no catalogue, no directory, no bundled media.
 | Parental Controls, Age Assurance | No — site toggles and private browsing are not guardian tools |
 | User-Generated Content, Social Media, Messaging | No — nothing a user makes is distributed to anyone |
 | Social Media Disabled for Under 13 | No — Yes would assert the Declared Age Range API is called, and it is not |
-| Advertising | **No, while `FeatureFlags.adsEnabled` is false.** The SDK is linked but never starts. See the ads section above: this becomes Yes before any build that ships them |
+| Advertising | **Yes.** Ads have shipped since 1.1; the answer from 1.0 was No, so check it with every submission |
 | Mature themes, medical, sexuality, violence, gambling, contests | None throughout |
 
 It is tempting to hedge on the content screens, because a browser can reach
@@ -569,60 +590,66 @@ player opens videos in the user's photo library and on servers the user adds.
 For adults who watch video on the web.
 
 No content is hosted, bundled, indexed or recommended by us. There is no
-catalogue, no directory, no search across other people's sites, and the app never
-suggests a site or a server. The only media we host is on our demo page,
-panura.app/demo: the 33-second trailer of "Big Buck Bunny", (c) 2008 Blender
-Foundation, CC BY 3.0, attributed there.
+catalogue, no directory and no search across other people's sites. The one page
+the app offers is our own sample, panura.app/demo, on a new user's Home: the
+33-second trailer of "Big Buck Bunny", (c) 2008 Blender Foundation, CC BY 3.0,
+attributed there.
+
+TO TRY IT: on Home tap "Try it with a short film" and play the film. A sheet
+lists the two qualities the page offers, with Play and Cast. Any page with video
+works the same way, e.g. archive.org/details/BigBuckBunny_124.
 
 SAVING. While a video plays on a page the user chose, they can tap Save to keep a
-copy inside the app for offline viewing - like a browser's download button. It
+copy inside the app for offline viewing, like a browser's download button. It
 saves exactly the stream the page is already playing: no site-specific code, no
-list of sites, no DRM bypass, and YouTube is blocked. The copy lives in the app's
-private storage, is excluded from backup, is deleted with the app and plays only
-in Panura. The user is responsible for the right to keep it (Terms of Use, s.3).
+DRM bypass, and YouTube is blocked. The copy lives in the app's private storage,
+is excluded from backup, is deleted with the app and plays only in Panura. The
+user is responsible for the right to keep it (Terms of Use, s.3).
 
 DIRECT LINKS (new in 4.0). Tapping a link to a video file shows its type, size
 and length before the user chooses Play, Cast or Save.
 
-MEDIA SERVERS. The user can add their own SMB, SFTP, FTP or NFS server on their
-own network, or a playlist address they already have. Nothing is preset or
-suggested; the section is empty until the user adds something.
+SERVERS. The user can add their own SMB, SFTP, FTP or NFS server, or a playlist
+address they already have. Nothing is preset or suggested; the section is empty
+until the user adds something.
 
-YouTube and its domains are blocked from detection, in line with their terms.
+CASTING TO A WEB BROWSER (new in 4.0). cast.panura.app, opened on another screen,
+shows a code; entering it in Panura introduces the two. The video goes from phone
+to screen over the user's own network, never through our site.
+
+YouTube is excluded from video detection.
 
 NO ACCOUNTS - no registration, login or account deletion. No user-generated
 content. No in-app purchase or subscription. Nothing is gated.
 
-TO TRY IT: type a site with video into the address bar and press play on that
-site's own player. A bar appears naming what was found, with a Play button; with
-several streams it shows a count, and tapping it lists them. panura.app/demo
-shows this end to end (two qualities, so the bar shows 2);
-archive.org/details/BigBuckBunny_124 works the same way.
+PERMISSIONS: Photos, to list and play the user's videos, and to keep a screenshot
+they take. Local Network, to find a TV while casting and to reach servers the
+user adds. Camera and microphone, only when a website asks. Background audio,
+only when the user turns it on. App Transport Security allows arbitrary loads
+because a browser must reach sites still on HTTP.
 
-PERMISSIONS: Photos, to list and play the user's own videos. Local Network, to
-find a Chromecast or the Panura Android TV receiver while Cast is open, and to
-reach servers the user adds. Background audio, only when the user turns it on.
-App Transport Security allows arbitrary loads because a browser must reach sites
-still on HTTP.
+ADS: Google AdMob, non-personalised only. No tracking, so the App Tracking
+Transparency prompt is never shown. Consent is collected through Google's UMP
+where required. The blocker applies to web pages, never to the app's own ads.
 
-ADS: the app shows Google AdMob ads, non-personalised only. No tracking, so the
-App Tracking Transparency prompt is never shown. Consent is collected through
-Google's UMP where required. The ad blocker applies to web pages, never to the
-app's own ads.
-
-EXTERNAL SERVICES: Google - AdMob, Analytics for Firebase and Crashlytics
-(aggregate, linked to no identity), the Cast SDK, and address-bar completion via
-suggestqueries.google.com (search terms only, never a URL). Filter lists compiled
-on device: EasyList, EasyPrivacy, uBlock Origin, AdGuard mobile, oisd. Ours:
-panura.app/version.json (version and changelog), panura.app/manifest.json (tunes
-stream detection and cannot enable a feature), and a Cloudflare Worker receiving
-Report a Problem. VLCKit is a bundled playback engine, not a service.
+EXTERNAL SERVICES: Google AdMob, Analytics for Firebase, Crashlytics and the Cast
+SDK. Address-bar search and suggestions from the engine the user picks: Brave
+(default), Google, DuckDuckGo or Bing. Filter lists compiled on device: EasyList,
+EasyPrivacy, uBlock Origin, AdGuard mobile, oisd. Ours: panura.app/version.json
+(version and changelog), panura.app/manifest.json (tunes stream detection, cannot
+enable a feature), cast.panura.app, and a Cloudflare Worker receiving Report a
+Problem. VLCKit is a bundled playback engine, not a service.
 
 Browsing history and visited pages are never sent anywhere. Playback analytics
-record only the format ("hls", "mkv") and which engine played it, never an address.
+record only the format ("hls", "mkv") and which engine played it.
 
-REGIONS: identical behaviour everywhere the app is available. Nothing is geo-gated.
+REGIONS: identical behaviour everywhere the app is available.
 ```
+
+**Changed for 4.0, 2026-12-25.** "The app never suggests a site" is gone: Home
+now offers a new user our own sample page, so the notes say that instead. The YouTube line now
+says only what the app does. The field caps at **4000 characters**, newlines
+included.
 
 **The detection manifest is deliberately not mentioned in the notes — option B,
 decided 2026-09-23.** Three options were weighed: disclose it, stay silent, or
@@ -631,7 +658,7 @@ app". The third was the only dangerous one, because a hashed host list *is* a
 list of sites and that sentence was therefore false in writing to App Review —
 2.3 Accurate Metadata, and account-level rather than app-level if it ever landed
 badly. So the sentence is gone regardless; the notes now claim no catalogue, no
-directory, no cross-site search and no suggested sites, all of which are true.
+directory and no cross-site search, and name the one page the app does offer.
 
 Silence is not a claim. There is no obligation to document the architecture, and
 remote configuration is ordinary. **If App Review asks, answer immediately and
@@ -658,8 +685,8 @@ change.
 The six answers are condensed into the Notes block above, because Apple asks for
 them there as well as in the reply ("for reference on future submissions"). The
 Notes field caps at **4000 characters**, which is why several paragraphs were
-tightened when these were added — it now sits at ~3900 including newlines. Anything
-added later has to come out of something else.
+tightened when these were added — rewritten for 4.0, it
+sits at about 3550 including newlines.
 
 ### The recording — what it must and must not show
 
@@ -691,8 +718,8 @@ third-party host resolving.
 
 ### The reply, in full
 
-History, as sent in 2026-09: it predates ads, Saving and Media Servers and says
-"this build shows no ads". Do not reuse it; the Notes block above is current.
+History, as sent in 2026-09: it predates ads, Saving, servers, the sample on Home
+and the choice of search engine, and says "this build shows no ads". Do not reuse it; the Notes block above is current.
 
 ```
 Thank you for the review. All six items are answered below, and the same
