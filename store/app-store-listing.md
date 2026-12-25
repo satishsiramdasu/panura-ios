@@ -584,8 +584,8 @@ in Panura. The user is responsible for the right to keep it (Terms of Use, s.3).
 DIRECT LINKS (new in 4.0). Tapping a link to a video file shows its type, size
 and length before the user chooses Play, Cast or Save.
 
-MEDIA SERVERS. The user can add their own FTP or SMB shares on their own
-network, or a playlist address they already have. Nothing is preset or
+MEDIA SERVERS. The user can add their own SMB, SFTP, FTP or NFS server on their
+own network, or a playlist address they already have. Nothing is preset or
 suggested; the section is empty until the user adds something.
 
 YouTube and its domains are blocked from detection, in line with their terms.

@@ -83,8 +83,11 @@ final class NetworkBrowser: NSObject, ObservableObject {
     private static let patience = 20
 
     /// Not the shared one: that gives up after libVLC's own five seconds.
+    ///
+    /// VLCKit's header has the time in milliseconds, and hands it to libVLC as it
+    /// is, which takes it in microseconds.
     private lazy var parser: VLCMediaParser = {
-        let parser = VLCMediaParser(library: VLCLibrary.shared(), timeout: Int32(Self.patience * 1000))
+        let parser = VLCMediaParser(library: VLCLibrary.shared(), timeout: Int32(Self.patience * 1_000_000))
         parser.delegate = self
         return parser
     }()
