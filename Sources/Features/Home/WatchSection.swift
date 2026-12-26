@@ -2,7 +2,11 @@ import SwiftUI
 
 /// What you were watching, what you put aside and what you finished, one row on
 /// Home between them. The whole lists are the Library's, and so is clearing them.
+///
+/// Every visit to Home starts at the first list with something in it.
 struct WatchSection: View {
+    /// What stands on Home's bar.
+    let onBar: CGFloat
     /// Asks before a card with a place in it goes.
     let onRemove: (ResumeEntry) -> Void
     let onSay: (String) -> Void
@@ -11,22 +15,38 @@ struct WatchSection: View {
     private static let most = 20
 
     @ObservedObject private var store = BrowsingStore.shared
+    // What `isInFront` is read from.
+    @ObservedObject private var shell = Shell.shared
+    @ObservedObject private var picker = CastPicker.shared
+    @ObservedObject private var playback = PlaybackSession.shared
+    @Environment(\.scenePhase) private var phase
+    /// The one somebody went to on this visit.
     @State private var picked: LibraryTab?
     /// The one being checked, before it opens.
     @State private var opening: String?
 
+    private var isInFront: Bool {
+        PageLevel.front == .section(.home) && playback.presented == nil && phase != .background
+    }
+
     var body: some View {
-        if let tab = LibraryTab.onHome(picked: picked, count: store.count) {
-            VStack(alignment: .leading, spacing: 0) {
+        let tabs = LibraryTab.allCases
+        // Always there, to be told of a visit with nothing in any list yet.
+        VStack(alignment: .leading, spacing: 0) {
+            if let tab = LibraryTab.onHome(picked: picked, count: store.count) {
                 header(tab)
-                if store.count(of: tab) == 0 {
-                    note(tab)
-                } else {
-                    HomeRow { cards(tab) }.id(tab)
+                Group {
+                    if store.count(of: tab) == 0 {
+                        note(tab)
+                    } else {
+                        HomeRow { cards(tab) }.id(tab)
+                    }
                 }
+                .swipesTabsPastRow(tab.rawValue, of: tabs.count, extra: onBar) { picked = tabs[$0] }
+                .padding(.bottom, HomeView.sectionGap)
             }
-            .padding(.bottom, HomeView.sectionGap)
         }
+        .onChange(of: isInFront) { if $0 { picked = nil } }
     }
 
     // MARK: the three names

@@ -212,20 +212,35 @@ final class StoreScreenshots: XCTestCase {
         expect("Later", in: library)
         library.terminate()
 
-        // The same three on Home, by name: a row of cards slides under a finger.
+        // The same three on Home, where the row slides first and only then gives way.
         let home = open("home")
         expect("Continue", in: home)
+        swipeRow(home, left: true)
+        expect("Continue", in: home)
         for (name, shot) in [("Later", "t8b-home-later"), ("History", "t8c-home-history")] {
-            home.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch.tap()
-            Thread.sleep(forTimeInterval: 1.5)
+            var swipes = 0
+            while !tab(name, in: home).isSelected, swipes < 8 {
+                swipeRow(home, left: true)
+                swipes += 1
+            }
             expect(name, in: home)
             keep(shot)
         }
+        swipeRow(home, left: false)
+        expect("Later", in: home)
+        tab("History", in: home).tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        expect("History", in: home)
         home.buttons["Show all"].firstMatch.tap()
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertTrue(home.staticTexts["Library"].firstMatch.isHittable, "Show all did not open the Library")
         expect("History", in: home)
         keep("t8d-home-show-all")
+        // Every visit to Home starts over.
+        home.buttons["Home"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        expect("Continue", in: home)
+        keep("t8e-home-again")
         home.terminate()
 
         let playlist = open("playlist")
@@ -243,17 +258,27 @@ final class StoreScreenshots: XCTestCase {
     }
 
     /// Slowly enough to be a drag, across the upper half, where the lists are.
-    private func swipe(_ app: XCUIApplication, left: Bool) {
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.75 : 0.25, dy: 0.32))
-        let to = app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.25 : 0.75, dy: 0.33))
+    private func swipe(_ app: XCUIApplication, left: Bool, at height: Double = 0.32) {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.75 : 0.25, dy: height))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.25 : 0.75, dy: height + 0.01))
         from.press(forDuration: 0.05, thenDragTo: to)
         Thread.sleep(forTimeInterval: 1)
     }
 
+    /// The row under the three names on Home, wherever the screen has it.
+    private func swipeRow(_ app: XCUIApplication, left: Bool) {
+        let names = tab("Continue", in: app).frame
+        swipe(app, left: left, at: (names.maxY + 60) / app.frame.height)
+    }
+
+    private func tab(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+    }
+
     /// The tab that is lit. Its number, where it has one, is part of its name.
-    private func expect(_ tab: String, in app: XCUIApplication, line: UInt = #line) {
-        let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", tab)).firstMatch
-        XCTAssertTrue(button.exists && button.isSelected, "\(tab) is not the tab shown", line: line)
+    private func expect(_ name: String, in app: XCUIApplication, line: UInt = #line) {
+        let button = tab(name, in: app)
+        XCTAssertTrue(button.exists && button.isSelected, "\(name) is not the tab shown", line: line)
     }
 
     private func open(_ screen: String) -> XCUIApplication {

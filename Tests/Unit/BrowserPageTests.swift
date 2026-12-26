@@ -1,6 +1,6 @@
 import WebKit
 import XCTest
-@testable import Panura
+@testable import PanuraPlayer
 
 /// What the browser in the app has open when nobody has opened anything, and what
 /// is left of a page that was closed.

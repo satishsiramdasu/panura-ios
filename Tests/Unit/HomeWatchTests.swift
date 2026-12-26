@@ -1,5 +1,5 @@
 import XCTest
-@testable import Panura
+@testable import PanuraPlayer
 
 /// The one row on Home for what is being watched, put aside and finished.
 @MainActor

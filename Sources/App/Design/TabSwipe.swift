@@ -8,7 +8,16 @@ extension View {
     func swipesTabs(
         _ selected: Int, of count: Int, extra: CGFloat = 0, onSelect: @escaping (Int) -> Void
     ) -> some View {
-        modifier(SwipesTabs(selected: selected, count: count, extra: extra, onSelect: onSelect))
+        frame(maxWidth: .infinity, maxHeight: .infinity)
+            .modifier(SwipesTabs(selected: selected, count: count, extra: extra, onSelect: onSelect))
+    }
+
+    /// The same over a row that goes sideways itself. The swipe is the row's until
+    /// it has come to its end: only one that starts there goes to the tab beside.
+    func swipesTabsPastRow(
+        _ selected: Int, of count: Int, extra: CGFloat = 0, onSelect: @escaping (Int) -> Void
+    ) -> some View {
+        modifier(SwipesTabs(selected: selected, count: count, extra: extra, pastRow: true, onSelect: onSelect))
     }
 }
 
@@ -21,6 +30,7 @@ private struct SwipesTabs: ViewModifier {
     let selected: Int
     let count: Int
     let extra: CGFloat
+    var pastRow = false
     let onSelect: (Int) -> Void
 
     @State private var shift: CGFloat = 0
@@ -28,13 +38,13 @@ private struct SwipesTabs: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .offset(x: shift)
             .opacity(strength)
             .background {
                 if count > 1 {
                     SideSwipe(
                         foot: BarMetrics.under(foot: foot, playing: playing) + extra,
+                        pastRow: pastRow,
                         // Pages stay alive under the one in front.
                         isOn: { level == nil || level == PageLevel.front },
                         onMove: { far in shift = far * (hasTab(far < 0 ? 1 : -1) ? 0.35 : 0.1) },
@@ -71,6 +81,7 @@ private struct SwipesTabs: ViewModifier {
 /// under the finger pressed, and a swipe that began on a film would open it.
 private struct SideSwipe: UIViewRepresentable {
     let foot: CGFloat
+    let pastRow: Bool
     let isOn: @MainActor () -> Bool
     /// How far the finger has come, left of where it began being less than nothing.
     let onMove: @MainActor (CGFloat) -> Void
@@ -81,6 +92,7 @@ private struct SideSwipe: UIViewRepresentable {
 
     func updateUIView(_ view: SideSwipeAnchor, context: Context) {
         view.foot = foot
+        view.pastRow = pastRow
         view.isOn = isOn
         view.onMove = onMove
         view.onEnd = onEnd
@@ -94,6 +106,9 @@ private final class SideSwipeAnchor: UIView, UIGestureRecognizerDelegate {
     private static let enough: CGFloat = 60
 
     var foot: CGFloat = 0
+    var pastRow = false
+    /// The row under the finger.
+    private weak var row: UIScrollView?
     var isOn: @MainActor () -> Bool = { false }
     var onMove: @MainActor (CGFloat) -> Void = { _ in }
     var onEnd: @MainActor (Int) -> Void = { _ in }
@@ -124,14 +139,39 @@ private final class SideSwipeAnchor: UIView, UIGestureRecognizerDelegate {
     func detach() { swipe.view?.removeGestureRecognizer(swipe) }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        let place = touch.location(in: self)
-        return bounds.contains(place) && place.y < bounds.maxY - foot && isOn()
+        row = pastRow ? rowUnder(touch.view) : nil
+        // The bar stands on the page's end, which a row need not reach.
+        guard bounds.contains(touch.location(in: self)), let host = swipe.view else { return false }
+        return touch.location(in: host).y < host.bounds.maxY - foot && isOn()
+    }
+
+    /// The page scrolls too, and is taller than this.
+    private func rowUnder(_ view: UIView?) -> UIScrollView? {
+        var next = view
+        while let view = next {
+            if let row = view as? UIScrollView, row.bounds.height <= bounds.height + 1 { return row }
+            next = view.superview
+        }
+        return nil
+    }
+
+    /// The row bounces at its end, and would take the swipe for that.
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        row.map { $0.panGestureRecognizer === otherGestureRecognizer } ?? false
     }
 
     /// Clearly sideways, or it is the list being scrolled by a thumb that turns.
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         let speed = swipe.velocity(in: self)
-        return abs(speed.x) > abs(speed.y) * 1.5
+        guard abs(speed.x) > abs(speed.y) * 1.5 else { return false }
+        guard let row else { return true }
+        let place = row.contentOffset.x, edges = row.adjustedContentInset
+        return speed.x < 0
+            ? place >= row.contentSize.width + edges.right - row.bounds.width - 1
+            : place <= 1 - edges.left
     }
 
     @objc private func moved() {

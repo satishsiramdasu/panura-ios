@@ -62,7 +62,7 @@ struct HomeView: View {
                             .padding(.horizontal, 16)
                             .padding(.bottom, Self.sectionGap)
                         }
-                        WatchSection(onRemove: { removing = $0 }, onSay: { toast = $0 })
+                        WatchSection(onBar: cardSpace, onRemove: { removing = $0 }, onSay: { toast = $0 })
                         if start.phone {
                             NewestOnPhone(
                                 resuming: Set(store.continueWatching.filter(\.isLocal).map(\.title)),
