@@ -177,22 +177,29 @@ jobs:
               id=$(xcrun simctl list devices available | grep -F "$device (" | tail -1 | grep -oE '[0-9A-F-]{36}')
               xcrun simctl bootstatus "$id" -b > /dev/null
               cores=$(sysctl -n hw.ncpu)
-              for n in $(seq 1 30); do
+              for n in $(seq 1 90); do
                 load=$(sysctl -n vm.loadavg | awk '{print int($2)}')
                 [ "$load" -lt "$cores" ] && break
                 sleep 10
               done
               mark "built, load $load on $cores cores"
             fi
-            ok=0
-            xcodebuild \
-              -project PanuraPlayer.xcodeproj \
-              -scheme PanuraPlayer \
-              -configuration Debug \
-              -destination "platform=iOS Simulator,name=$device" \
-              -resultBundlePath "build/$name.xcresult" \
-              -only-testing:"$only" $again \
-              "$act" > "build/$name.log" 2>&1 || ok=1
+            # Twice at most, the second time only for a test tool that never came up.
+            for try in 1 2; do
+              ok=0
+              rm -rf "build/$name.xcresult"
+              xcodebuild \
+                -project PanuraPlayer.xcodeproj \
+                -scheme PanuraPlayer \
+                -configuration Debug \
+                -destination "platform=iOS Simulator,name=$device" \
+                -resultBundlePath "build/$name.xcresult" \
+                -only-testing:"$only" $again \
+                "$act" > "build/$name.log" 2>&1 || ok=1
+              grep -q "failed to initialize for UI testing" "build/$name.log" || break
+              mark "the test tool did not come up, try $try"
+              sleep 60
+            done
             if [ -n "$touches" ]; then
               # Who put the keyboard away, and when, and what a web page behind
               # was doing.
