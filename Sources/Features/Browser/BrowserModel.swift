@@ -12,15 +12,6 @@ final class BrowserModel: ObservableObject {
         didSet { BrowserSession.shared.pageChanged(to: currentURL) }
     }
     @Published var pageTitle = ""
-    /// The page that would not load, until another one does. Our own page is
-    /// shown at its address, and must not be kept as a visit to it.
-    @Published var failedPage: FailedPage?
-
-    struct FailedPage: Equatable {
-        let url: URL
-        /// It was open before: a reload failed, and the visit itself was real.
-        let wasOpen: Bool
-    }
     /// The current page's own icon, reported by `FaviconScript`.
     ///
     /// Cleared the moment a navigation starts, so the pill never shows the

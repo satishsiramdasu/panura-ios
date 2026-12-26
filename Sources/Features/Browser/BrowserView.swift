@@ -252,7 +252,7 @@ struct BrowserView: View {
     }
 }
 
-/// Keeps the bar and the history told of the page that is open.
+/// Keeps the bar told of the page that is open, and history of its picture.
 private struct PageRecord: ViewModifier {
     @ObservedObject var model: BrowserModel
     private let store = BrowsingStore.shared
@@ -263,26 +263,12 @@ private struct PageRecord: ViewModifier {
         content
             .onChange(of: model.currentURL) { url in
                 BrowserChrome.shared.url = url
-                // No title yet: at this instant it is still the last page's.
-                record(url, title: "")
             }
-            // WebKit has the title after the page is there.
-            .onChange(of: model.pageTitle) { title in
-                BrowserChrome.shared.title = title
-                if !title.isEmpty { record(model.currentURL, title: title) }
-            }
+            .onChange(of: model.pageTitle) { BrowserChrome.shared.title = $0 }
             .onChange(of: model.isLoading) { BrowserChrome.shared.loading = $0 }
             .onChange(of: model.posterURL) { poster in
                 guard let url = model.currentURL else { return }
                 store.recordPoster(url: url, poster: poster, alternate: model.posterFallbackURL)
             }
-            .onChange(of: model.failedPage) { failed in
-                if let failed, !failed.wasOpen { store.visitFailed(url: failed.url) }
-            }
-    }
-
-    private func record(_ url: URL?, title: String) {
-        guard let url, !SearchEngine.isFrontPage(url), url != model.failedPage?.url else { return }
-        store.recordVisit(url: url, title: title)
     }
 }

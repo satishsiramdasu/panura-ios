@@ -40,16 +40,4 @@ final class MostVisitedTests: XCTestCase {
         XCTAssertFalse(MostVisited.isLocal("1.1.1.1.example"))
         XCTAssertFalse(MostVisited.isLocal("locals.com"))
     }
-
-    /// The address is written down as the page starts to load, and taken back
-    /// when it turns out not to answer.
-    func testAPageThatWouldNotLoadIsNotAVisit() throws {
-        let store = BrowsingStore.shared
-        let url = try XCTUnwrap(URL(string: "https://gone-\(UUID().uuidString.lowercased()).example/film"))
-        store.recordVisit(url: url, title: "")
-        XCTAssertTrue(store.mostVisited.contains { $0.host == url.host })
-        store.visitFailed(url: url)
-        XCTAssertFalse(store.mostVisited.contains { $0.host == url.host })
-        XCTAssertFalse(store.recentlyVisited.contains { $0.url == url.absoluteString })
-    }
 }

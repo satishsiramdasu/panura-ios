@@ -395,9 +395,9 @@ final class BrowsingStore: ObservableObject {
     /// the end by date.
     private let watchedLimit = 1500
 
-    /// Last URL passed to `recordVisit`, so the browser's two calls per page
-    /// (URL first, title once it lands) count as a single visit.
-    private var lastRecordedURL: String?
+    /// The page passed to `recordVisit` last, so the browser's two calls per page
+    /// (address first, name once it has one) count as a single visit.
+    private var lastRecorded: String?
 
     private init() {
         if let saved: [SiteEntry] = Self.load(bookmarksKey) {
@@ -419,7 +419,7 @@ final class BrowsingStore: ObservableObject {
             bookmarks = repaired
             Self.save(bookmarks, bookmarksKey)
         }
-        history = Self.load(historyKey) ?? []
+        history = PageHistory.rows(Self.load(historyKey) ?? [])
         searches = Self.load(searchesKey) ?? []
         watchLater = Self.load(watchLaterKey) ?? []
         resumes = Self.load(resumeKey) ?? []
@@ -672,31 +672,30 @@ final class BrowsingStore: ObservableObject {
 
     // MARK: history
 
-    /// One page view. Repeat visits to the same URL bump the counter rather than
-    /// adding a row, which is what makes Most Visited meaningful. The browser
-    /// calls this twice per page (URL first, title once WebKit has it), so a
-    /// repeat of the URL just landed on only refreshes the title.
+    /// One page view. Repeat visits to a page bump the counter rather than adding
+    /// a row, which is what makes Most Visited meaningful. The browser calls this
+    /// twice per page (address first, name once WebKit has it), so a repeat of the
+    /// page just landed on only refreshes the name.
     func recordVisit(url: URL, title: String) {
-        guard recordHistory else { return }
+        guard recordHistory, !MostVisited.isFailedTitle(title) else { return }
         guard let scheme = url.scheme, scheme.hasPrefix("http"), let rawHost = url.host else { return }
         guard !Self.isOwnSearch(url) else {
             recordSearch(url)
             return
         }
 
-        let key = url.absoluteString
-        let isRestatement = key == lastRecordedURL
-        lastRecordedURL = key
+        let address = url.absoluteString
+        let key = PageHistory.key(address)
+        let isRestatement = key == lastRecorded
+        lastRecorded = key
 
-        // History: one row per page, as a browser's history is. The title
-        // arrives in a second call once the page reports it, which must refresh
-        // the row rather than count another visit.
-        if let i = history.firstIndex(where: { $0.url == key }) {
+        if let i = historyRow(key) {
             if !isRestatement { history[i].visits += 1 }
+            history[i].url = address
             history[i].lastVisit = Date()
             if !title.isEmpty { history[i].title = title }
         } else {
-            history.append(SiteEntry(url: key, title: title.isEmpty ? (url.host ?? key) : title))
+            history.append(SiteEntry(url: address, title: title.isEmpty ? rawHost : title))
         }
         if history.count > historyLimit {
             // Recency alone here: the visit-weighted ranking belongs to the host
@@ -707,6 +706,10 @@ final class BrowsingStore: ObservableObject {
         persistHistory()
 
         bumpHost(rawHost, title: title, isRoot: url.path.isEmpty || url.path == "/", counts: !isRestatement)
+    }
+
+    private func historyRow(_ key: String) -> Int? {
+        history.firstIndex { PageHistory.key($0.url) == key }
     }
 
     private func recordSearch(_ url: URL) {
@@ -723,27 +726,11 @@ final class BrowsingStore: ObservableObject {
         persistSearches()
     }
 
-    /// A site that could not be reached is not a visit. Its address was written
-    /// down when the page began to load, before anybody knew.
-    func visitFailed(url: URL) {
-        let key = url.absoluteString
-        guard key == lastRecordedURL else { return }
-        lastRecordedURL = nil
-        if let i = history.firstIndex(where: { $0.url == key }) {
-            if history[i].visits > 1 { history[i].visits -= 1 } else { history.remove(at: i) }
-            persistHistory()
-        }
-        if let host = url.host.map(MostVisited.bare), let i = hostVisits.firstIndex(where: { $0.host == host }) {
-            if hostVisits[i].visits > 1 { hostVisits[i].visits -= 1 } else { hostVisits.remove(at: i) }
-            persistHostVisits()
-        }
-    }
-
     /// Gives a history row the page's artwork once the page reports it, so
     /// Continue browsing shows the page rather than the site's icon.
     func recordPoster(url: URL, poster: URL?, alternate: URL?) {
         guard recordHistory, let poster,
-              let i = history.firstIndex(where: { $0.url == url.absoluteString }),
+              let i = historyRow(PageHistory.key(url.absoluteString)),
               history[i].poster != poster.absoluteString
         else { return }
         history[i].poster = poster.absoluteString

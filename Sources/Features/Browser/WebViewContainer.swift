@@ -285,7 +285,10 @@ struct WebViewContainer: UIViewRepresentable {
                     Task { @MainActor in self?.model.progress = wv.estimatedProgress }
                 },
                 webView.observe(\.title, options: [.new]) { [weak self] wv, _ in
-                    Task { @MainActor in self?.model.pageTitle = wv.title ?? "" }
+                    Task { @MainActor in
+                        self?.model.pageTitle = wv.title ?? ""
+                        self?.pageStirred()
+                    }
                 },
                 // Let a page's own fullscreen video turn the phone.
                 //
@@ -331,11 +334,41 @@ struct WebViewContainer: UIViewRepresentable {
                 // route change leaves the address bar on the old URL and keeps
                 // the previous page's detections in the list.
                 webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
-                    Task { @MainActor in self?.documentChanged(wv.url) }
+                    Task { @MainActor in
+                        self?.documentChanged(wv.url)
+                        self?.pageStirred()
+                    }
                 },
             ]
 
         }
+
+        // MARK: history
+
+        @MainActor private lazy var pageLog = PageLog(open: { [weak self] in self?.openPage() }) { [weak self] page in
+            let store = BrowsingStore.shared
+            store.recordVisit(url: page.url, title: page.title)
+            guard let model = self?.model else { return }
+            store.recordPoster(url: page.url, poster: model.posterURL, alternate: model.posterFallbackURL)
+        }
+
+        /// Nothing is looked at in private, so nothing of it is left to write when
+        /// that ends.
+        @MainActor
+        private func pageStirred() {
+            if BrowsingStore.shared.recordHistory { pageLog.stirred() }
+        }
+
+        /// The page that is open. The web view's own address is the next one's as
+        /// soon as that is asked for, long before it opens.
+        @MainActor
+        private func openPage() -> OpenPage? {
+            guard !showsFailure, let webView, let url = webView.backForwardList.currentItem?.url else { return nil }
+            return OpenPage(url: url, title: webView.title ?? "")
+        }
+
+        /// Our own page is up, at the address of a page that would not load.
+        private var showsFailure = false
 
         /// Last document we counted as "a page": host + path only.
         ///
@@ -420,7 +453,7 @@ struct WebViewContainer: UIViewRepresentable {
         func webView(_ webView: WKWebView, didStartProvisionalNavigation nav: WKNavigation!) {
             model.isLoading = true
             opening = nav
-            if nav !== errorPage { model.failedPage = nil }
+            if nav !== errorPage { showsFailure = false }
             lastRouteKey = nil
             // The icon belongs to the page being left, like the findings do.
             model.faviconURL = nil
@@ -434,6 +467,7 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didCommit nav: WKNavigation!) {
             if nav === opening { opening = nil }
+            if BrowsingStore.shared.recordHistory { pageLog.loaded() }
             if loadNext(in: webView) { return }
             if isGoingBack { model.repeatUserAgent() }
         }
@@ -448,7 +482,6 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish nav: WKNavigation!) {
             model.isLoading = false
-            if nav !== errorPage { openedPage = webView.url?.absoluteString }
             model.currentURL = webView.url
             webView.scrollView.refreshControl?.endRefreshing()
         }
@@ -496,16 +529,12 @@ struct WebViewContainer: UIViewRepresentable {
                 ?? webView.url?.absoluteString ?? ""
             let (code, title, detail) = Self.describe(ns)
             let html = Self.errorPageHTML(code: code, title: title, detail: detail, url: failed)
-            let url = URL(string: failed)
-            if let url {
-                model.failedPage = BrowserModel.FailedPage(url: url, wasOpen: failed == openedPage)
-            }
-            errorPage = webView.loadHTMLString(html, baseURL: url)
+            showsFailure = true
+            errorPage = webView.loadHTMLString(html, baseURL: URL(string: failed))
         }
 
-        /// The load that put our failure page up, and the last page that opened.
+        /// The load that put our failure page up.
         private var errorPage: WKNavigation?
-        private var openedPage: String?
 
         /// The three lines the page shows. Deliberately plain — "no internet"
         /// and "this host does not exist" are different problems with different
