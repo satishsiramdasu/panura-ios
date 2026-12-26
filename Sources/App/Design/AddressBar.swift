@@ -30,7 +30,11 @@ struct AddressBar: View {
         // Over the whole row and not over the button, which is the last in it:
         // the row's glass is drawn above anything inside the row that is not.
         .overlay(alignment: .topTrailing) {
-            if inBrowser, chrome.foundCount > 1 { FoundCount(count: chrome.foundCount) }
+            // From one on: whoever closed the sheet still sees there is a video.
+            if inBrowser, chrome.foundCount > 0 {
+                FoundCount(count: chrome.foundCount)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
         }
         .padding(.horizontal, 12)
         .padding(.top, 6)

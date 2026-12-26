@@ -225,7 +225,12 @@ enum ScreenshotMode {
     /// badge, and App Review guideline 2.3.10 rejects metadata naming or showing
     /// another mobile platform — screenshots are metadata. `/demo` names no
     /// platform at all.
-    static let page = "https://panura.app/demo"
+    static let page = oneVideo ? "https://panura.app/terms" : "https://panura.app/demo"
+    /// A page with nothing of its own, and a single video found on it. For looking
+    /// at, not for the store.
+    static var oneVideo: Bool {
+        ProcessInfo.processInfo.arguments.contains("-panura-one-video")
+    }
 
     /// Written before `BrowsingStore.shared` is first touched — it loads its
     /// lists in `init`, so anything set afterwards would not be read until the
@@ -381,7 +386,7 @@ enum ScreenshotMode {
                 )
             }
         }
-        return [
+        let both = [
             ExtractedVideo(
                 url: URL(string: "\(base)/clip-1080.mp4")!,
                 title: "Big Buck Bunny — open movie sample",
@@ -397,6 +402,7 @@ enum ScreenshotMode {
                 source: .network
             ),
         ]
+        return oneVideo ? [both[0]] : both
     }
 
     /// Loads the demo page and keeps the found-bar populated while the shot is

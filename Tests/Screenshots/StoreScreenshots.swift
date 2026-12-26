@@ -47,6 +47,8 @@ final class StoreScreenshots: XCTestCase {
     func testCaptureStoreScreenshots() throws {
         shoot("01-home", screen: "home", settle: Settle.plain)
         shoot("02-browser", screen: "web", settle: Settle.web)
+        // Its button counts from one. For looking at, not for the store.
+        shoot("x0-one-video", screen: "web", settle: Settle.web, tree: false, extra: ["-panura-one-video"])
         // The list of streams the page offered — detection, the reason the
         // app exists, shown as the choice it hands the user. It replaced
         // Settings, which sold nothing. Not the Videos tab: the library needs
