@@ -2,16 +2,15 @@ import SwiftUI
 
 /// The three lists of what somebody watches.
 enum LibraryTab: CaseIterable {
-    case watching, history
-    /// On a page and in a section of its own: it is picked by hand, not by watching.
-    case later
+    case watching, history, later
 
-    /// The two that share a place, a swipe apart.
-    static let tabs: [LibraryTab] = [.watching, .history]
+    /// What Home's first row holds: what has been played.
+    static let watched: [LibraryTab] = [.watching, .history]
 
+    /// A third of a phone wide, three of them side by side.
     var label: String {
         switch self {
-        case .watching: return "Continue Watching"
+        case .watching: return "Continue"
         case .history: return "History"
         case .later: return "Watch Later"
         }
@@ -20,7 +19,20 @@ enum LibraryTab: CaseIterable {
     /// Which of the two Home shows: the one that was picked, or else the first
     /// with something in it. Nil for no section at all.
     static func onHome(picked: LibraryTab?, count: (LibraryTab) -> Int) -> LibraryTab? {
-        tabs.first { count($0) > 0 }.map { picked ?? $0 }
+        watched.first { count($0) > 0 }.map { picked ?? $0 }
+    }
+}
+
+/// What Home's second row holds: what somebody kept to watch, on the web or on
+/// the phone.
+enum KeptList: String {
+    case later = "Watch Later"
+    case saved = "Saved Offline"
+
+    /// The ones with something in them. Two share the row as tabs; one has it to
+    /// itself.
+    static func filled(later: Int, saved: Int) -> [KeptList] {
+        (later > 0 ? [.later] : []) + (saved > 0 ? [.saved] : [])
     }
 }
 
@@ -37,28 +49,25 @@ struct LibraryPage: View {
     @State private var busy: String?
 
     private var count: Int { store.count(of: tab) }
-    /// Nil for the list that has the page to itself.
-    private var place: Int? { LibraryTab.tabs.firstIndex(of: tab) }
+    private var place: Int { LibraryTab.allCases.firstIndex(of: tab) ?? 0 }
 
-    private func pick(_ index: Int) { shell.library = LibraryTab.tabs[index] }
+    private func pick(_ index: Int) { shell.library = LibraryTab.allCases[index] }
 
     var body: some View {
-        InnerPage(title: place == nil ? tab.label : "Library", options: options) {
+        InnerPage(title: "Library", options: options) {
             FloatingPage {
                 VStack(spacing: 8) {
-                    if let place {
-                        GlassTabs(
-                            labels: LibraryTab.tabs.map(\.label), selected: place,
-                            count: { index in
-                                let count = store.count(of: LibraryTab.tabs[index])
-                                return count == 0 ? nil : shortCount(count)
-                            },
-                            onSelect: pick
-                        )
-                        .padding(.horizontal, 16)
-                    }
+                    GlassTabs(
+                        labels: LibraryTab.allCases.map(\.label), selected: place,
+                        count: { index in
+                            let count = store.count(of: LibraryTab.allCases[index])
+                            return count == 0 ? nil : shortCount(count)
+                        },
+                        onSelect: pick
+                    )
+                    .padding(.horizontal, 16)
                     Group { if count == 0 { empty } else { list } }
-                        .swipesTabs(place ?? 0, of: place == nil ? 1 : LibraryTab.tabs.count, onSelect: pick)
+                        .swipesTabs(place, of: LibraryTab.allCases.count, onSelect: pick)
                 }
             } bar: {
                 FloatingControls(home: shell.homeUnderLibrary, onBack: { shell.closeLibrary() }) {

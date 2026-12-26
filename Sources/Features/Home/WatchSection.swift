@@ -1,28 +1,32 @@
 import SwiftUI
 
-/// What you were watching and what you finished, one row on Home between them,
-/// and what you put aside in a row of its own. The whole lists are the Library's,
-/// and so is clearing them.
+/// Two rows on Home. What has been played: unfinished, or finished. And what was
+/// kept to watch: put aside for later, or saved on the phone. The whole lists are
+/// on the Library's page and the saved videos' own.
 ///
-/// Every visit to Home starts at the first of the two with something in it.
+/// Every visit to Home starts each row at its first list with something in it.
 struct WatchSection: View {
     /// What stands on Home's bar.
     let onBar: CGFloat
     /// Asks before a card with a place in it goes.
     let onRemove: (ResumeEntry) -> Void
+    /// Asks before a saved video goes.
+    let onDelete: (DownloadEntry) -> Void
     let onSay: (String) -> Void
 
     /// Cards in the row. The rest are behind Show all.
     private static let most = 20
 
     @ObservedObject private var store = BrowsingStore.shared
+    @ObservedObject private var downloads = DownloadStore.shared
     // What `isInFront` is read from.
     @ObservedObject private var shell = Shell.shared
     @ObservedObject private var picker = CastPicker.shared
     @ObservedObject private var playback = PlaybackSession.shared
     @Environment(\.scenePhase) private var phase
-    /// The one somebody went to on this visit.
+    /// The ones somebody went to on this visit.
     @State private var picked: LibraryTab?
+    @State private var pickedKept: KeptList?
     /// The one being checked, before it opens.
     @State private var opening: String?
 
@@ -30,12 +34,21 @@ struct WatchSection: View {
         PageLevel.front == .section(.home) && playback.presented == nil && phase != .background
     }
 
+    /// The rest are still on their way, on the page that shows how far.
+    private var saved: [DownloadEntry] { downloads.entries.filter { $0.status == .complete } }
+
     var body: some View {
-        let tabs = LibraryTab.tabs
+        let tabs = LibraryTab.watched
         // Always there, to be told of a visit with nothing in any list yet.
         VStack(alignment: .leading, spacing: 0) {
             if let tab = LibraryTab.onHome(picked: picked, count: store.count) {
-                header(tab)
+                names(
+                    ["Continue Watching", LibraryTab.history.label],
+                    // What is still to be watched. History only grows.
+                    counts: [store.count(of: .watching), 0],
+                    selected: tabs.firstIndex(of: tab) ?? 0,
+                    onShowAll: store.count(of: tab) == 0 ? nil : { Shell.shared.open(.library(tab)) }
+                ) { picked = tabs[$0] }
                 Group {
                     if store.count(of: tab) == 0 {
                         note(tab)
@@ -46,42 +59,80 @@ struct WatchSection: View {
                 .swipesTabsPastRow(tabs.firstIndex(of: tab) ?? 0, of: tabs.count, extra: onBar) { picked = tabs[$0] }
                 .padding(.bottom, HomeView.sectionGap)
             }
-            if !store.watchLater.isEmpty {
-                SectionTitle(title: LibraryTab.later.label) { Shell.shared.open(.library(.later)) }
-                HomeRow { ForEach(store.watchLater.prefix(Self.most)) { card($0) } }
-                    .padding(.bottom, HomeView.sectionGap)
-            }
+            kept
         }
-        .onChange(of: isInFront) { if $0 { picked = nil } }
+        .onChange(of: isInFront) {
+            guard $0 else { return }
+            picked = nil
+            pickedKept = nil
+        }
     }
 
-    // MARK: the two names
+    @ViewBuilder
+    private var kept: some View {
+        let saved = self.saved
+        let lists = KeptList.filled(later: store.watchLater.count, saved: saved.count)
+        // One that empties is not held on to.
+        if let list = pickedKept.flatMap({ lists.contains($0) ? $0 : nil }) ?? lists.first {
+            let place = lists.firstIndex(of: list) ?? 0
+            if lists.count == 1 {
+                SectionTitle(title: list.rawValue) { showAll(list) }
+            } else {
+                names(
+                    lists.map(\.rawValue), counts: [store.watchLater.count, saved.count],
+                    selected: place, onShowAll: { showAll(list) }
+                ) { pickedKept = lists[$0] }
+            }
+            HomeRow {
+                if list == .later {
+                    ForEach(store.watchLater.prefix(Self.most)) { card($0) }
+                } else {
+                    ForEach(saved.prefix(Self.most)) { card($0) }
+                }
+            }
+            .id(list)
+            .swipesTabsPastRow(place, of: lists.count, extra: onBar) { pickedKept = lists[$0] }
+            .padding(.bottom, HomeView.sectionGap)
+        }
+    }
 
-    private func header(_ tab: LibraryTab) -> some View {
+    private func showAll(_ list: KeptList) {
+        switch list {
+        case .later: Shell.shared.open(.library(.later))
+        case .saved: Shell.shared.open(.saved)
+        }
+    }
+
+    // MARK: two names
+
+    /// Where a section has its title. A count of nothing is not shown.
+    private func names(
+        _ labels: [String], counts: [Int], selected: Int,
+        onShowAll: (() -> Void)?, onPick: @escaping (Int) -> Void
+    ) -> some View {
         HStack(spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                ForEach(LibraryTab.tabs, id: \.self) { name($0, isOn: $0 == tab) }
+                ForEach(labels.indices, id: \.self) { index in
+                    name(labels[index], count: counts[index], isOn: index == selected) { onPick(index) }
+                }
             }
             // The first name starts where the cards do.
             .padding(.leading, -7)
             Spacer(minLength: 0)
-            if store.count(of: tab) > 0 {
-                ShowAllButton { Shell.shared.open(.library(tab)) }
-            }
+            if let onShowAll { ShowAllButton(action: onShowAll) }
         }
         .frame(minHeight: 30)
         .padding(.horizontal, 16)
     }
 
-    private func name(_ tab: LibraryTab, isOn: Bool) -> some View {
-        Button { picked = tab } label: {
+    private func name(_ label: String, count: Int, isOn: Bool, onPick: @escaping () -> Void) -> some View {
+        Button(action: onPick) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(tab.label)
+                Text(label)
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(isOn ? PanuraTheme.onSurface : PanuraTheme.onSurfaceVariant)
-                // What is still to be watched. History only grows.
-                if tab != .history, store.count(of: tab) > 0 {
-                    Text(shortCount(store.count(of: tab)))
+                if count > 0 {
+                    Text(shortCount(count))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(PanuraTheme.onSurfaceVariant)
                 }
@@ -150,6 +201,19 @@ struct WatchSection: View {
         )
         .onTapGesture { open(entry) }
         .contextMenu { remove { store.unmarkWatched(entry.url) } }
+    }
+
+    private func card(_ entry: DownloadEntry) -> some View {
+        HomePosterCard(
+            key: entry.id.uuidString,
+            title: entry.shownTitle,
+            picture: entry.picture,
+            fallback: "film"
+        )
+        .onTapGesture { if let item = entry.mediaItem { PlaybackSession.shared.play(item) } }
+        .contextMenu {
+            Button(role: .destructive) { onDelete(entry) } label: { Label("Delete", systemImage: "trash") }
+        }
     }
 
     private func remove(_ action: @escaping () -> Void) -> some View {

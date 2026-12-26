@@ -235,6 +235,11 @@ final class StoreScreenshots: XCTestCase {
         XCTAssertFalse(row.exists, "still in the list")
         swipe(library, left: true)
         expect("History", in: library)
+        swipe(library, left: true)
+        expect("Watch Later", in: library)
+        swipe(library, left: true)
+        expect("Watch Later", in: library)
+        keep("t8b-library-later")
         library.terminate()
 
         // The same two on Home, where the row slides first and only then gives way.
@@ -264,12 +269,34 @@ final class StoreScreenshots: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         expect("Continue", in: home)
         keep("t8e-home-again")
-        // Watch Later has a section, and a page, to itself.
-        home.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Show all")).element(boundBy: 1).tap()
+        // The second row: kept for later, and saved on the phone.
+        expect("Watch Later", in: home)
+        swipes = 0
+        while !tab("Saved Offline", in: home).isSelected, swipes < 8 {
+            swipeRow(home, under: "Watch Later", left: true)
+            swipes += 1
+        }
+        expect("Saved Offline", in: home)
+        expect("Continue", in: home)
+        keep("t8f-home-saved")
+        swipeRow(home, under: "Watch Later", left: false)
+        expect("Watch Later", in: home)
+        showAll(second: true, in: home)
+        XCTAssertTrue(home.staticTexts["Library"].firstMatch.isHittable, "Show all did not open the Library")
+        // Home's own is lit too, behind.
+        let names = home.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Watch Later"))
+        XCTAssertTrue(
+            names.allElementsBoundByIndex.contains { $0.isSelected && $0.isHittable }, "not on its Watch Later tab"
+        )
+        keep("t8g-home-later-all")
+        home.buttons["Home"].firstMatch.tap()
         Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertTrue(home.staticTexts["Watch Later"].firstMatch.isHittable, "Show all did not open Watch Later")
-        XCTAssertFalse(home.staticTexts["Library"].firstMatch.exists, "Watch Later opened inside the Library")
-        keep("t8f-home-watch-later")
+        tab("Saved Offline", in: home).tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        expect("Saved Offline", in: home)
+        showAll(second: true, in: home)
+        XCTAssertTrue(home.staticTexts["Saved Videos"].firstMatch.isHittable, "Show all did not open Saved Videos")
+        keep("t8h-home-saved-all")
         home.terminate()
 
         let playlist = open("playlist")
@@ -294,9 +321,16 @@ final class StoreScreenshots: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
     }
 
-    /// The row under the two names on Home, wherever the screen has it.
-    private func swipeRow(_ app: XCUIApplication, left: Bool) {
-        let names = tab("Continue", in: app).frame
+    /// Home's two rows each have one.
+    private func showAll(second: Bool, in app: XCUIApplication) {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Show all"))
+            .element(boundBy: second ? 1 : 0).tap()
+        Thread.sleep(forTimeInterval: 1.5)
+    }
+
+    /// The row under two names on Home, wherever the screen has it.
+    private func swipeRow(_ app: XCUIApplication, under name: String = "Continue", left: Bool) {
+        let names = tab(name, in: app).frame
         swipe(app, left: left, at: (names.maxY + 60) / app.frame.height)
     }
 

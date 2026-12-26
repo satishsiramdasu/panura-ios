@@ -239,6 +239,7 @@ enum ScreenshotMode {
         defaults.set(ProcessInfo.processInfo.arguments.contains("-panura-flat"), forKey: "look.flat")
         // The playlist pages add their own; no other page is to show it.
         defaults.removeObject(forKey: "iptv_sources")
+        seedSaved()
         if screen == "welcome" { defaults.set(false, forKey: "welcome_read") }
         guard screen != "newcomer", screen != "welcome" else {
             ["home_host_visits", "home_bookmarks", "home_resume", "home_history", "home_watch_later", "home_watched"]
@@ -294,6 +295,27 @@ enum ScreenshotMode {
         // Recents is per-page where the tally above is per-host; both grids are
         // on Home, and one of them being empty is as obvious as both.
         write(screen == "address" ? pages : bookmarks, "home_history")
+    }
+
+    /// One saved video, of the clip the player's pictures are taken over. It has no
+    /// poster, so its card makes a picture of the file.
+    private static func seedSaved() {
+        let files = FileManager.default
+        let list = DownloadStore.root.appendingPathComponent("downloads.json")
+        try? files.removeItem(at: list)
+        guard !isListing, screen != "newcomer", screen != "welcome",
+              let clip = Bundle.main.url(forResource: "screenshot-demo", withExtension: "mp4")
+        else { return }
+        let file = "sample-night-drive.mp4"
+        try? files.copyItem(at: clip, to: DownloadStore.root.appendingPathComponent(file))
+        var entry = DownloadEntry(
+            id: UUID(), title: "Night drive.mp4", pageURL: "https://archive.org/details/night-drive",
+            streamURL: "https://archive.org/download/demo/night-drive.mp4", headers: [:],
+            status: .complete, isHLS: false
+        )
+        entry.localPath = file
+        entry.completedAt = ago(hours: 4)
+        try? JSONEncoder().encode([entry]).write(to: list)
     }
 
     private static func seedListing() {

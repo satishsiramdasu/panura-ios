@@ -50,15 +50,7 @@ struct DownloadsPage: View {
             }
         }
         .floatingPanel(item: $renaming) { RenamePanel(entry: $0) }
-        .floatingPanel(item: $deleting) { entry in
-            FloatingAlert(
-                title: "Delete video?",
-                text: "The saved copy is removed from this device. The page it came from is not affected."
-            ) {
-                AlertButton("Cancel")
-                AlertButton("Delete", icon: "trash", danger: true) { store.delete(entry.id) }
-            }
-        }
+        .floatingPanel(item: $deleting) { DeleteSavedAlert(entry: $0) }
         .floatingPanel(isPresented: $cancelling) {
             FloatingAlert(
                 title: "Stop saving?",
@@ -120,23 +112,65 @@ struct DownloadsPage: View {
     private func tap(_ entry: DownloadEntry) {
         switch entry.status {
         case .complete:
-            guard let url = entry.playableURL else { return }
-            var item = MediaItem(title: entry.title, url: url, isLocal: true)
-            item.contentType = entry.isHLS ? "hls" : nil
-            item.thumbnailURL = entry.poster.flatMap(URL.init(string:))
-            item.thumbnailAlternateURL = entry.posterAlt.flatMap(URL.init(string:))
-            if let path = entry.subtitlePath {
-                item.subtitles = [SubtitleTrack(
-                    url: DownloadStore.root.appendingPathComponent(path),
-                    label: entry.subtitleLabel ?? "Subtitles",
-                    language: entry.subtitleLanguage ?? ""
-                )]
-            }
-            PlaybackSession.shared.play(item)
+            if let item = entry.mediaItem { PlaybackSession.shared.play(item) }
         case .expired:
             expired = entry
         default:
             break
+        }
+    }
+}
+
+extension DownloadEntry {
+    private static let videoExtensions: Set<String> = [
+        "ts", "mp4", "mkv", "webm", "m3u8", "mpd", "m4s", "avi", "mov", "flv",
+    ]
+
+    /// Without the ending of a file's name.
+    var shownTitle: String {
+        guard let dot = title.lastIndex(of: "."), dot != title.startIndex,
+              Self.videoExtensions.contains(title[title.index(after: dot)...].lowercased())
+        else { return title }
+        return String(title[..<dot])
+    }
+
+    /// The page's picture is on the web, and these are for when that is away: then
+    /// one of the video itself.
+    var picture: HomePosterCard.Picture {
+        var pictures = [HomePosterCard.Picture.web(poster, posterAlt)].compactMap { $0 }
+        if let playableURL { pictures.append(.video(playableURL)) }
+        return .first(pictures)
+    }
+
+    /// What the player opens, once the video is whole.
+    var mediaItem: MediaItem? {
+        guard status == .complete, let url = playableURL else { return nil }
+        var item = MediaItem(title: title, url: url, isLocal: true)
+        item.contentType = isHLS ? "hls" : nil
+        item.thumbnailURL = poster.flatMap(URL.init(string:))
+        item.thumbnailAlternateURL = posterAlt.flatMap(URL.init(string:))
+        if let path = subtitlePath {
+            item.subtitles = [SubtitleTrack(
+                url: DownloadStore.root.appendingPathComponent(path),
+                label: subtitleLabel ?? "Subtitles",
+                language: subtitleLanguage ?? ""
+            )]
+        }
+        return item
+    }
+}
+
+/// Asked before a saved video goes, on its page and on Home.
+struct DeleteSavedAlert: View {
+    let entry: DownloadEntry
+
+    var body: some View {
+        FloatingAlert(
+            title: "Delete video?",
+            text: "The saved copy is removed from this device. The page it came from is not affected."
+        ) {
+            AlertButton("Cancel")
+            AlertButton("Delete", icon: "trash", danger: true) { DownloadStore.shared.delete(entry.id) }
         }
     }
 }
@@ -193,7 +227,7 @@ private struct DownloadRow: View {
                     width: 120, height: 68, corner: 10
                 )
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(Self.trimmed(entry.title))
+                    Text(entry.shownTitle)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(2)
                         .foregroundStyle(PanuraTheme.onSurface)
@@ -339,16 +373,5 @@ private struct DownloadRow: View {
         let total = Int(seconds)
         let h = total / 3600, m = (total % 3600) / 60, s = total % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
-    }
-
-    private static let videoExtensions: Set<String> = [
-        "ts", "mp4", "mkv", "webm", "m3u8", "mpd", "m4s", "avi", "mov", "flv",
-    ]
-
-    private static func trimmed(_ title: String) -> String {
-        guard let dot = title.lastIndex(of: "."), dot != title.startIndex,
-              videoExtensions.contains(title[title.index(after: dot)...].lowercased())
-        else { return title }
-        return String(title[..<dot])
     }
 }

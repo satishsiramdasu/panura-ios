@@ -29,6 +29,7 @@ struct HomeView: View {
     @State private var options: SourceOptions.Subject?
     @State private var searching = false
     @State private var removing: ResumeEntry?
+    @State private var deleting: DownloadEntry?
     @State private var toast: String?
 
     private var start: HomeStart {
@@ -62,7 +63,10 @@ struct HomeView: View {
                             .padding(.horizontal, 16)
                             .padding(.bottom, Self.sectionGap)
                         }
-                        WatchSection(onBar: cardSpace, onRemove: { removing = $0 }, onSay: { toast = $0 })
+                        WatchSection(
+                            onBar: cardSpace, onRemove: { removing = $0 }, onDelete: { deleting = $0 },
+                            onSay: { toast = $0 }
+                        )
                         if start.phone {
                             NewestOnPhone(
                                 resuming: Set(store.continueWatching.filter(\.isLocal).map(\.title)),
@@ -112,6 +116,7 @@ struct HomeView: View {
                 AlertButton("Remove", icon: "trash", danger: true) { store.removeCard(entry) }
             }
         }
+        .floatingPanel(item: $deleting) { DeleteSavedAlert(entry: $0) }
         .welcomeNotice()
     }
 

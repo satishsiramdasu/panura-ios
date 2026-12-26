@@ -22,9 +22,16 @@ final class HomeWatchTests: XCTestCase {
     }
 
     func testWatchLaterIsNotOneOfThem() {
-        XCTAssertEqual(LibraryTab.tabs, [.watching, .history])
-        XCTAssertNil(shown(nil, later: 2), "it has a section of its own")
+        XCTAssertEqual(LibraryTab.watched, [.watching, .history])
+        XCTAssertNil(shown(nil, later: 2), "it is in the row of what was kept")
         XCTAssertEqual(shown(nil, later: 2, history: 3), .history)
+    }
+
+    func testTheSecondRowHasTheListsWithSomethingInThem() {
+        XCTAssertEqual(KeptList.filled(later: 0, saved: 0), [])
+        XCTAssertEqual(KeptList.filled(later: 2, saved: 0), [.later])
+        XCTAssertEqual(KeptList.filled(later: 0, saved: 1), [.saved])
+        XCTAssertEqual(KeptList.filled(later: 2, saved: 1), [.later, .saved])
     }
 
     func testAPickedListStaysEmptyOrNot() {
