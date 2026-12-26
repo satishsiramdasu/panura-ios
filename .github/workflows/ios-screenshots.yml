@@ -136,7 +136,9 @@ jobs:
           fi
           mark "clip rendered ($(du -h Resources/screenshot-demo.mp4 | cut -f1))"
 
-          case "${{ inputs.shots }}" in touch|tabs) touches=yes ;; *) touches= ;; esac
+          case "${{ inputs.shots }}" in touch|tabs|listing) touches=yes ;; *) touches= ;; esac
+          # A busy Mac can fail to hand over a picture, which ends the test there.
+          [ "${{ inputs.shots }}" = listing ] && again="-retry-tests-on-failure -test-iterations 2" || again=""
           case "${{ inputs.shots }}" in
             pages)  only=PanuraScreenshots/StoreScreenshots/testCapturePages ;;
             player) only=PanuraScreenshots/StoreScreenshots/testCapturePlayerControls ;;
@@ -165,7 +167,8 @@ jobs:
             #
             # Except for the tests that touch, which wait: a simulator busy setting
             # itself up took 22 seconds to deliver one tap, and what the app did
-            # under that says nothing about the app.
+            # under that says nothing about the app. The same for the listing: one
+            # lost every picture to a Mac too busy to take the first.
             act=test
             if [ -n "$touches" ]; then
               act=test-without-building
@@ -188,7 +191,7 @@ jobs:
               -configuration Debug \
               -destination "platform=iOS Simulator,name=$device" \
               -resultBundlePath "build/$name.xcresult" \
-              -only-testing:"$only" \
+              -only-testing:"$only" $again \
               "$act" > "build/$name.log" 2>&1 || ok=1
             if [ -n "$touches" ]; then
               # Who put the keyboard away, and when, and what a web page behind
