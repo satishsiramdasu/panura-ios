@@ -57,7 +57,7 @@ jobs:
     # The store's few pictures are ~16 minutes on Apple silicon; every page or
     # every player card on Intel is over 25, and a run that is cut off saves
     # none of what it took.
-    timeout-minutes: 65
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v5
 
@@ -107,7 +107,7 @@ jobs:
           exit 1
 
       - name: Capture
-        timeout-minutes: 50
+        timeout-minutes: 80
         run: |
           set -o pipefail
           mkdir -p build screenshots
@@ -158,7 +158,9 @@ jobs:
             # Except for the tests that touch, which wait: a simulator busy setting
             # itself up took 22 seconds to deliver one tap, and what the app did
             # under that says nothing about the app.
+            act=test
             if [ -n "$touches" ]; then
+              act=test-without-building
               xcodebuild -project PanuraPlayer.xcodeproj -scheme PanuraPlayer -configuration Debug \
                 -destination "platform=iOS Simulator,name=$device" build-for-testing > "build/$name-build.log" 2>&1 || true
               id=$(xcrun simctl list devices available | grep -F "$device (" | tail -1 | grep -oE '[0-9A-F-]{36}')
@@ -169,7 +171,7 @@ jobs:
                 [ "$load" -lt "$cores" ] && break
                 sleep 10
               done
-              mark "simulator calm: load $load on $cores cores"
+              mark "built, load $load on $cores cores"
             fi
             ok=0
             xcodebuild \
@@ -179,7 +181,7 @@ jobs:
               -destination "platform=iOS Simulator,name=$device" \
               -resultBundlePath "build/$name.xcresult" \
               -only-testing:"$only" \
-              test > "build/$name.log" 2>&1 || ok=1
+              "$act" > "build/$name.log" 2>&1 || ok=1
             if [ -n "$touches" ]; then
               # Who put the keyboard away, and when, and what a web page behind
               # was doing.
