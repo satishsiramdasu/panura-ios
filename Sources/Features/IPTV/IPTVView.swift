@@ -29,7 +29,10 @@ struct IPTVView: View {
                         .tint(PanuraTheme.accent)
                         .padding(.horizontal, 16)
                 }
-                list
+                list.swipesTabs(
+                    store.section.index, of: store.hasCatalogue ? IPTVStore.Section.allCases.count : 1,
+                    onSelect: pick
+                )
             }
         } bar: {
             FloatingControls(home: true, onBack: { store.close() }) {
@@ -83,13 +86,13 @@ struct IPTVView: View {
                 let sections = IPTVStore.Section.allCases
                 GlassTabs(
                     labels: sections.map(\.label),
-                    selected: sections.firstIndex(of: store.section) ?? 0,
+                    selected: store.section.index,
                     // No number until a section has been opened.
                     count: { index in
                         let size = size(of: sections[index])
                         return size > 0 ? shortCount(size) : nil
                     },
-                    onSelect: { index in Task { await store.loadSection(sections[index]) } }
+                    onSelect: pick
                 )
             } else {
                 Text(summary)
@@ -105,6 +108,10 @@ struct IPTVView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+    }
+
+    private func pick(_ index: Int) {
+        Task { await store.loadSection(IPTVStore.Section.allCases[index]) }
     }
 
     private func size(of section: IPTVStore.Section) -> Int {

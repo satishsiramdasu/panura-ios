@@ -10,6 +10,11 @@ enum BarMetrics {
     /// The card on Home for the page to go back to, and its gap.
     static let pageCard: CGFloat = 48
     static let pageCardSpace: CGFloat = pageCard + 6
+
+    /// What the bar covers of the list under it, with what it carries.
+    static func under(foot: CGFloat, playing: Bool) -> CGFloat {
+        space + foot + (playing ? playingSpace : 0)
+    }
 }
 
 // MARK: - what the shell tells its pages
@@ -39,7 +44,7 @@ struct FloatingListEnd: View {
 
     var body: some View {
         Color.clear
-            .frame(height: BarMetrics.space + foot + (playing ? BarMetrics.playingSpace : 0) + extra + 12)
+            .frame(height: BarMetrics.under(foot: foot, playing: playing) + extra + 12)
             .accessibilityHidden(true)
     }
 }
@@ -58,6 +63,9 @@ struct FloatingPage<Content: View, Over: View, Bar: View>: View {
     var hasBar = true
     /// How tall `over` is.
     var extra: CGFloat = 0
+    /// `over` is things in a row and no card, and rows would show between them:
+    /// the list is gone above it, not under it.
+    var endsAbove = false
     @ViewBuilder var content: Content
     /// What else stands on the bar, highest of all.
     @ViewBuilder var over: Over
@@ -94,11 +102,12 @@ struct FloatingPage<Content: View, Over: View, Bar: View>: View {
         VStack(spacing: 0) {
             Color.black
             if hasBar {
+                let under = BarMetrics.under(foot: covered > 0 ? 0 : foot, playing: showsPlaying) + extra
                 LinearGradient(
                     colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom
                 )
-                .frame(height: BarMetrics.space + (covered > 0 ? 0 : foot)
-                    + (showsPlaying ? BarMetrics.playingSpace : 0) + extra)
+                .frame(height: endsAbove ? 24 : under)
+                if endsAbove { Color.clear.frame(height: under) }
             }
         }
     }

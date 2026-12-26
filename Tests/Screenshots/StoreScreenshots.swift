@@ -164,6 +164,82 @@ final class StoreScreenshots: XCTestCase {
               extra: ["-player_engine_mode", "vlc"])
     }
 
+    /// A sideways swipe over a list goes one tab along, also from on top of a row,
+    /// which it must not open.
+    func testSwipesBetweenTabs() throws {
+        let address = open("address")
+        keep("t1-address")
+        expect("Most visited", in: address)
+        // From the middle of a row, both ways, and once more than there are tabs.
+        swipe(address, left: true)
+        expect("History", in: address)
+        keep("t2-address-history")
+        swipe(address, left: true)
+        expect("History", in: address)
+        address.swipeUp()
+        Thread.sleep(forTimeInterval: 1.5)
+        keep("t3-address-history-scrolled")
+        expect("History", in: address)
+        swipe(address, left: false)
+        swipe(address, left: false)
+        expect("Searches", in: address)
+        keep("t4-address-searches")
+        // The edge still means Back.
+        swipeBack(address)
+        keep("t5-address-swiped-back")
+        XCTAssertTrue(address.staticTexts["Panura"].firstMatch.isHittable, "still on the address page")
+        address.terminate()
+
+        let library = open("library")
+        expect("History", in: library)
+        swipe(library, left: true)
+        expect("Later", in: library)
+        swipe(library, left: false)
+        swipe(library, left: false)
+        expect("Continue", in: library)
+        keep("t6-library-continue")
+        let row = library.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Coastline drive")).firstMatch
+        row.press(forDuration: 1.2)
+        Thread.sleep(forTimeInterval: 1)
+        keep("t7-library-held")
+        XCTAssertTrue(library.buttons["Mark as watched"].firstMatch.exists, "no menu on a held row")
+        library.buttons["Remove"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        keep("t8-library-removed")
+        XCTAssertFalse(row.exists, "still in the list")
+        swipe(library, left: true)
+        expect("History", in: library)
+        library.terminate()
+
+        let playlist = open("playlist")
+        Thread.sleep(forTimeInterval: Settle.plain)
+        expect("Live", in: playlist)
+        swipe(playlist, left: true)
+        expect("Movies", in: playlist)
+        keep("t9-playlist-movies")
+        playlist.swipeUp()
+        Thread.sleep(forTimeInterval: 1.5)
+        expect("Movies", in: playlist)
+        swipe(playlist, left: false)
+        expect("Live", in: playlist)
+        keep("t9-playlist-live")
+    }
+
+    /// Slowly enough to be a drag, across the upper half, where the lists are.
+    private func swipe(_ app: XCUIApplication, left: Bool) {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.75 : 0.25, dy: 0.32))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.25 : 0.75, dy: 0.33))
+        from.press(forDuration: 0.05, thenDragTo: to)
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    /// The tab that is lit. Its number, where it has one, is part of its name.
+    private func expect(_ tab: String, in app: XCUIApplication, line: UInt = #line) {
+        let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", tab)).firstMatch
+        XCTAssertTrue(button.exists && button.isSelected, "\(tab) is not the tab shown", line: line)
+    }
+
     private func open(_ screen: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-panura-screenshots", "-panura-screen", screen]

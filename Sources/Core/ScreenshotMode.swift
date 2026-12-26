@@ -226,7 +226,12 @@ enum ScreenshotMode {
         write(resumes, "home_resume")
         // Recents is per-page where the tally above is per-host; both grids are
         // on Home, and one of them being empty is as obvious as both.
-        write(bookmarks, "home_history")
+        write(screen == "address" ? pages : bookmarks, "home_history")
+    }
+
+    /// More of them than fit on the screen, to see how the list ends.
+    private static let pages = (1...24).map { n in
+        SiteEntry(url: "https://archive.org/details/film-\(n)", title: "Film \(n)")
     }
 
     /// The streams the found-bar reports on the browser shot.

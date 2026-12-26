@@ -102,6 +102,18 @@ private struct EdgeSwipe: UIViewRepresentable {
     static func dismantleUIView(_ view: EdgeSwipeAnchor, coordinator: ()) { view.detach() }
 }
 
+extension UIView {
+    /// The view everything around this one is in, up to what was presented: where
+    /// a gesture hears of touches on any of it.
+    var pageRoot: UIView? {
+        var next: UIResponder? = self
+        while let responder = next, !(responder is UIViewController) { next = responder.next }
+        var controller = next as? UIViewController
+        while let parent = controller?.parent { controller = parent }
+        return controller?.view
+    }
+}
+
 private final class EdgeSwipeAnchor: UIView, UIGestureRecognizerDelegate {
     /// How far the finger has to come for letting go to mean Back.
     private static let enough: CGFloat = 60
@@ -128,11 +140,7 @@ private final class EdgeSwipeAnchor: UIView, UIGestureRecognizerDelegate {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil else { return detach() }
-        var next: UIResponder? = self
-        while let responder = next, !(responder is UIViewController) { next = responder.next }
-        var controller = next as? UIViewController
-        while let parent = controller?.parent { controller = parent }
-        guard let host = controller?.view, swipe.view !== host else { return }
+        guard let host = pageRoot, swipe.view !== host else { return }
         detach()
         host.addGestureRecognizer(swipe)
     }

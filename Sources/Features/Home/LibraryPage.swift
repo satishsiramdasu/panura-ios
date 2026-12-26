@@ -27,6 +27,8 @@ struct LibraryPage: View {
 
     private var count: Int { count(of: tab) }
 
+    private func pick(_ index: Int) { shell.library = LibraryTab.allCases[index] }
+
     var body: some View {
         InnerPage(title: "Library", options: options) {
             FloatingPage {
@@ -37,10 +39,11 @@ struct LibraryPage: View {
                             let count = count(of: LibraryTab.allCases[index])
                             return count == 0 ? nil : shortCount(count)
                         },
-                        onSelect: { shell.library = LibraryTab.allCases[$0] }
+                        onSelect: pick
                     )
                     .padding(.horizontal, 16)
-                    if count == 0 { empty } else { list }
+                    Group { if count == 0 { empty } else { list } }
+                        .swipesTabs(tab.rawValue, of: LibraryTab.allCases.count, onSelect: pick)
                 }
             } bar: {
                 FloatingControls(home: shell.homeUnderLibrary, onBack: { shell.closeLibrary() }) {
@@ -112,17 +115,14 @@ struct LibraryPage: View {
                     Text(entry.isUpNext ? "Next episode" : "Opened \(Self.ago(entry.updated))")
                 }
             }
-            .swipeActions(edge: .trailing) {
+            .contextMenu {
+                Button { withAnimation { store.markWatched(entry) } } label: {
+                    Label("Mark as watched", systemImage: "checkmark.circle")
+                }
                 remove { store.removeCard(entry) }
             }
-            .swipeActions(edge: .leading) {
-                Button { withAnimation { store.markWatched(entry) } } label: {
-                    Label("Watched", systemImage: "checkmark")
-                }
-                .tint(PanuraTheme.success)
-            }
         }
-        footer(entries.isEmpty ? "No matches" : "Swipe left to remove, right to mark as watched.")
+        footer(entries.isEmpty ? "No matches" : "Hold a video to remove it or mark it as watched.")
     }
 
     @ViewBuilder
@@ -137,11 +137,9 @@ struct LibraryPage: View {
             } line: {
                 Text("Watched \(Self.ago(entry.finished))")
             }
-            .swipeActions(edge: .trailing) {
-                remove { store.unmarkWatched(entry.url) }
-            }
+            .contextMenu { remove { store.unmarkWatched(entry.url) } }
         }
-        footer(entries.isEmpty ? "No matches" : "Swipe left to remove.")
+        footer(entries.isEmpty ? "No matches" : "Hold a video to remove it.")
     }
 
     @ViewBuilder
@@ -166,11 +164,9 @@ struct LibraryPage: View {
             } line: {
                 Text(local ? "On this device" : entry.host).lineLimit(1)
             }
-            .swipeActions(edge: .trailing) {
-                remove { store.removeWatchLater(url: entry.url) }
-            }
+            .contextMenu { remove { store.removeWatchLater(url: entry.url) } }
         }
-        footer(entries.isEmpty ? "No matches" : "Swipe left to remove.")
+        footer(entries.isEmpty ? "No matches" : "Hold a video to remove it.")
     }
 
     private func remove(_ action: @escaping () -> Void) -> some View {
@@ -393,6 +389,7 @@ private struct LibraryRow<Thumb: View, Line: View>: View {
             .padding(.trailing, 6)
             .glassCard()
             .contentShape(GlassShape.card)
+            .contentShape(.contextMenuPreview, GlassShape.card)
         }
         .buttonStyle(.plain)
     }

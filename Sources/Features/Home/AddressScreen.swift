@@ -57,24 +57,30 @@ struct AddressScreen: View {
     private var stripHeight: CGFloat { typed.isEmpty ? 84 : 44 }
 
     var body: some View {
-        FloatingPage(extra: stripHeight) {
+        FloatingPage(extra: stripHeight, endsAbove: true) {
             VStack(spacing: 0) {
                 if typed.isEmpty {
                     GlassTabs(
-                        labels: AddressSection.allCases.map(\.title), selected: section.rawValue
-                    ) { section = AddressSection(rawValue: $0) ?? .mostVisited }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        labels: AddressSection.allCases.map(\.title), selected: section.rawValue, onSelect: pick
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if typed.isEmpty { browsing } else { matching }
-                        FloatingListEnd(extra: stripHeight)
+                        FloatingListEnd(extra: stripHeight + 12)
                     }
                     .padding(.top, 4)
                 }
                 // Scrolling means the typing is done.
                 .scrollDismissesKeyboard(.immediately)
+                // Another tab is another list: from its top.
+                .id(typed.isEmpty ? section.rawValue : -1)
+                .swipesTabs(
+                    section.rawValue, of: typed.isEmpty ? AddressSection.allCases.count : 1, extra: stripHeight,
+                    onSelect: pick
+                )
             }
         } over: {
             Group { if typed.isEmpty { shortcuts } else { completions } }
@@ -98,6 +104,8 @@ struct AddressScreen: View {
         .toast($toast, foot: BarMetrics.space + stripHeight)
         .environment(\.playingCardShown, false)
         .environment(\.barFoot, 0)
+        // Over the pile, and not the page of it that opened this.
+        .environment(\.pageLevel, nil)
         .environment(\.backdropGlow, tint)
         .pageBackdrop()
         .ignoresSafeArea(.keyboard)
@@ -130,6 +138,8 @@ struct AddressScreen: View {
     }
 
     // MARK: nothing typed
+
+    private func pick(_ index: Int) { section = AddressSection(rawValue: index) ?? .mostVisited }
 
     @ViewBuilder
     private var browsing: some View {

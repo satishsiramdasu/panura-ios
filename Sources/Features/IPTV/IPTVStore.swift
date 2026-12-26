@@ -161,6 +161,8 @@ final class IPTVStore: ObservableObject {
     enum Section: String, CaseIterable, Identifiable {
         case live, movies, series
         var id: String { rawValue }
+        /// Its place among the tabs.
+        var index: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 
         var label: String {
             switch self {
