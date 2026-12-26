@@ -84,6 +84,13 @@ struct HomeView: View {
         .toast($toast, foot: BarMetrics.space + cardSpace + 24)
         .pageBackdrop()
         .task { await store.pruneDeadResumes() }
+        #if DEBUG
+        .task {
+            guard ScreenshotMode.isActive, ScreenshotMode.screen == "sources" else { return }
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            addingSource = true
+        }
+        #endif
         .onChange(of: openPage) { if $0 != nil { hiddenPage = "" } }
         .onChange(of: chrome.homeAddressRequest) { _ in
             withoutSheetAnimation { searching = true }

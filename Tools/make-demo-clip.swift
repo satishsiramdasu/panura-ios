@@ -2,7 +2,9 @@
 
 // Renders the clip the App Store screenshots are taken over.
 //
-//   swift Tools/make-demo-clip.swift out.mp4 [seconds]
+//   swift Tools/make-demo-clip.swift out.mp4 [seconds] [still.jpg [height]]
+//
+// With a still, the clip is that picture for as long as asked, cut to the height.
 //
 // Why generate it. The player shots need a picture behind the controls, and
 // every other way of getting one is worse: a third-party test stream makes a CI
@@ -16,6 +18,7 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
+import ImageIO
 
 let args = CommandLine.arguments
 guard args.count > 1 else {
@@ -24,8 +27,11 @@ guard args.count > 1 else {
 }
 let outURL = URL(fileURLWithPath: args[1])
 let seconds = args.count > 2 ? Double(args[2]) ?? 12 : 12
-let fps: Int32 = 30
-let width = 1920, height = 1080
+let still = (args.count > 3 ? CGImageSourceCreateWithURL(URL(fileURLWithPath: args[3]) as CFURL, nil) : nil)
+    .flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+// Nothing moves in a still, and ten minutes of one are to be drawn in one.
+let fps: Int32 = still == nil ? 30 : 2
+let width = 1920, height = args.count > 4 ? Int(args[4]) ?? 1080 : 1080
 
 try? FileManager.default.removeItem(at: outURL)
 
@@ -62,6 +68,11 @@ let space = CGColorSpaceCreateDeviceRGB()
 /// anything in particular.
 func draw(_ context: CGContext, t: Double) {
     let h = Double(height), w = Double(width)
+    if let still {
+        let tall = w * Double(still.height) / Double(still.width)
+        context.draw(still, in: CGRect(x: 0, y: (h - tall) / 2, width: w, height: tall))
+        return
+    }
 
     // Sky. The stops move with `t`, so the whole frame changes colour over the
     // clip rather than sitting still behind the controls.

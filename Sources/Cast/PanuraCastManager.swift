@@ -191,6 +191,17 @@ final class PanuraCastManager: ObservableObject {
         start()   // start() itself rebuilds a stale server
     }
 
+    #if DEBUG
+    /// The remote as it is while a TV plays, for the App Store's picture of it.
+    func showSample(title: String, tv: String) {
+        isTVConnected = true
+        connectedTVName = tv
+        isCasting = true
+        streamTitle = title
+        playback = PanuraPlayback(positionMs: 195_000, durationMs: 596_000, isPlaying: true, volume: 0.6)
+    }
+    #endif
+
     func stop() {
         // "bye" sends the browser back to the site; a TV knows only "stop".
         server.send(CastMessage(type: target == .web ? "bye" : "stop"))

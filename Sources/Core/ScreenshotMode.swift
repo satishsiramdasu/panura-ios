@@ -1,5 +1,7 @@
 #if DEBUG
 import Foundation
+import Photos
+import UIKit
 
 /// Fills the app with enough state to photograph, for the App Store screenshot
 /// run in `Tests/Screenshots/StoreScreenshots.swift`.
@@ -35,6 +37,38 @@ enum ScreenshotMode {
             return "home"
         }
         return arguments[i + 1]
+    }
+
+    /// The App Store's own pictures, as opposed to those for checking a page: the
+    /// lists hold films with covers, and there is a phone library and a TV.
+    static var isListing: Bool {
+        ProcessInfo.processInfo.arguments.contains("-panura-listing")
+    }
+
+    /// A cover that only the listing run puts into the app (Tests/Screenshots/covers).
+    private static func coverURL(_ name: String) -> URL? {
+        Bundle.main.url(forResource: "cover-" + name, withExtension: "jpg")
+    }
+
+    private static func cover(_ name: String) -> String? { coverURL(name)?.absoluteString }
+
+    /// What the photo library holds, on a simulator that has none.
+    @MainActor
+    static let library: [LocalVideoAsset] = [
+        ("Mountain Walk.mp4", "mountain", 768), ("Harbour Lights.mp4", "harbour", 317),
+        ("Coastline Drive.mp4", "coast", 512), ("Northern Lights.mp4", "aurora", 866),
+        ("Desert Dunes.mp4", "desert", 1_264), ("Lake at Dawn.mp4", "lake", 581),
+        ("Road at Sunset.mp4", "road", 372), ("Big Buck Bunny.mp4", "bunny", 596),
+        ("Butterfly.mov", "butterfly", 48), ("Under the Tree.mov", "burrow", 74),
+        ("Three Friends.mov", "rodents", 131), ("Evening Harbour.mp4", "harbour", 243),
+    ].enumerated().map { index, video in
+        let asset = SampleVideo()
+        asset.seconds = Double(video.2)
+        asset.made = ago(hours: 5 + index * 31)
+        return LocalVideoAsset(
+            id: video.0, title: video.0, asset: asset,
+            thumbnail: coverURL(video.1).flatMap { UIImage(contentsOfFile: $0.path) }
+        )
     }
 
     /// What is in front for this launch.
@@ -82,6 +116,14 @@ enum ScreenshotMode {
                 await IPTVStore.shared.load(playlist)
                 await IPTVStore.shared.loadSection(.movies)
             }
+        case "remote":
+            CastFlow.shared.showSample(CastQueueItem(
+                id: "sample", title: "Big Buck Bunny",
+                payload: .stream(MediaItem(title: "Big Buck Bunny", url: URL(string: page)!, isLocal: false)),
+                posterURL: coverURL("bunny")
+            ))
+            PanuraCastManager.shared.showSample(title: "Big Buck Bunny", tv: "Living Room TV")
+            CastPicker.shared.openControls()
         case "options":
             try? await Task.sleep(nanoseconds: 9_000_000_000)
             BrowserChrome.shared.openOptions()
@@ -154,7 +196,10 @@ enum ScreenshotMode {
         guard let url = Bundle.main.url(forResource: "screenshot-demo", withExtension: "mp4") else {
             return nil
         }
-        return MediaItem(title: "Coastline drive", url: url, isLocal: true)
+        guard isListing else { return MediaItem(title: "Coastline drive", url: url, isLocal: true) }
+        // Somewhere in the middle of it, as if it were being watched.
+        UserDefaults.standard.set(195.0, forKey: ResumePosition.key(url.absoluteString))
+        return MediaItem(title: "Big Buck Bunny", url: url, isLocal: true)
     }
 
     /// The page the browser shot is taken on: our own, so no other company's
@@ -190,6 +235,8 @@ enum ScreenshotMode {
                 .forEach(defaults.removeObject)
             return
         }
+
+        if isListing { return seedListing() }
 
         // A fresh simulator has no history, and Home without its grids is a
         // screenshot of an empty screen. These are ordinary, legitimate video
@@ -239,6 +286,44 @@ enum ScreenshotMode {
         write(screen == "address" ? pages : bookmarks, "home_history")
     }
 
+    private static func seedListing() {
+        write([
+            HostVisit(host: "panura.app", label: "Panura", visits: 5, lastVisit: ago(hours: 2)),
+            HostVisit(host: "archive.org", label: "Internet Archive", visits: 4, lastVisit: ago(hours: 6)),
+        ], "home_host_visits")
+        write([SiteEntry(url: "https://panura.app/demo", title: "Panura")], "home_bookmarks")
+        write([SiteEntry(url: "https://panura.app/demo", title: "Big Buck Bunny")], "home_history")
+
+        func resume(_ title: String, _ name: String, _ position: Double, _ duration: Double, _ hours: Int) -> ResumeEntry {
+            var entry = ResumeEntry(
+                url: "https://panura.app/demo/\(name).mp4", title: title,
+                position: position, duration: duration, updated: ago(hours: hours)
+            )
+            entry.poster = cover(name)
+            return entry
+        }
+        write([
+            resume("Big Buck Bunny", "bunny", 195, 596, 1),
+            resume("Northern Lights", "aurora", 610, 866, 9),
+            resume("Coastline Drive", "coast", 122, 512, 30),
+            resume("Desert Dunes", "desert", 880, 1_264, 52),
+        ], "home_resume")
+
+        func later(_ title: String, _ name: String) -> SiteEntry {
+            var entry = SiteEntry(url: "https://panura.app/demo/#\(name)", title: title)
+            entry.poster = cover(name)
+            return entry
+        }
+        write([
+            later("Mountain Walk", "mountain"), later("Lake at Dawn", "lake"), later("Road at Sunset", "road"),
+        ], "home_watch_later")
+
+        var watched = WatchedEntry(url: "https://panura.app/demo/harbour.mp4", title: "Harbour Lights")
+        watched.finished = ago(hours: 20)
+        watched.poster = cover("harbour")
+        write([watched], "home_watched")
+    }
+
     /// More of them than fit on the screen, to see how the list ends.
     private static let pages = (1...24).map { n in
         SiteEntry(url: "https://archive.org/details/film-\(n)", title: "Film \(n)")
@@ -255,6 +340,15 @@ enum ScreenshotMode {
     /// deciding whether the bar is populated is how a run produces an empty shot.
     static func demoVideos() -> [ExtractedVideo] {
         let base = "https://panura.app/demo"
+        if isListing {
+            // What the page itself offers, so that nothing is listed twice.
+            return ["720p", "480p"].map { size in
+                ExtractedVideo(
+                    url: URL(string: "\(base)/big-buck-bunny-\(size).mp4")!, title: "Big Buck Bunny",
+                    headers: [:], contentType: "mp4", source: .network
+                )
+            }
+        }
         return [
             ExtractedVideo(
                 url: URL(string: "\(base)/clip-1080.mp4")!,
@@ -319,5 +413,17 @@ enum ScreenshotMode {
         guard let data = try? JSONEncoder().encode(value) else { return }
         UserDefaults.standard.set(data, forKey: key)
     }
+}
+
+/// A video of the photo library that is nowhere: only what a list says of one.
+final class SampleVideo: PHAsset, @unchecked Sendable {
+    var seconds: Double = 0
+    var made = Date()
+
+    override var duration: TimeInterval { seconds }
+    override var creationDate: Date? { made }
+    override var pixelWidth: Int { 1920 }
+    override var pixelHeight: Int { 1080 }
+    override var mediaType: PHAssetMediaType { .video }
 }
 #endif

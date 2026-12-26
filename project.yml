@@ -254,6 +254,10 @@ targets:
             cp "$CLIP" "$DEST/screenshot-demo.mp4"
             echo "Bundled screenshot-demo.mp4"
           fi
+          # And the covers of its "listing" pictures (Tests/Screenshots/covers).
+          for COVER in "${SRCROOT}"/Resources/cover-*.jpg; do
+            if [ -f "$COVER" ]; then cp "$COVER" "$DEST/"; fi
+          done
     dependencies:
       - package: GoogleCast
         product: GoogleCast

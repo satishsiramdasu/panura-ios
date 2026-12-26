@@ -101,6 +101,9 @@ final class CastFlow: ObservableObject {
     /// What the TV has now, so the screen can name it while the queue shows
     /// what follows.
     @Published private(set) var nowPlaying: CastQueueItem?
+    #if DEBUG
+    func showSample(_ item: CastQueueItem) { nowPlaying = item }
+    #endif
     /// Something was chosen while the TV is busy, and the question of what to do
     /// about it has not been answered yet. It lives here rather than on the
     /// screen that asked, because the dialog belongs to the cast bar — the

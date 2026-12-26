@@ -39,7 +39,7 @@ on:
       shots:
         description: 'What to capture'
         type: choice
-        options: [store, pages, player, touch, tabs, all]
+        options: [store, listing, pages, player, touch, tabs, all]
         default: store
       mac:
         description: 'Which Mac to run on'
@@ -48,7 +48,7 @@ on:
         default: macos-15
 
 concurrency:
-  group: ios-screenshots-${{ github.ref }}-${{ inputs.shots }}
+  group: ios-screenshots-${{ github.ref }}-${{ inputs.shots }}-${{ inputs.device }}
   cancel-in-progress: true
 
 jobs:
@@ -126,7 +126,14 @@ jobs:
           # bundle if it is there — the same pattern GoogleService-Info.plist
           # uses, and for the same reason: a file that only exists on some runs
           # cannot be a source entry.
-          swift Tools/make-demo-clip.swift Resources/screenshot-demo.mp4 14
+          if [ "${{ inputs.shots }}" = listing ]; then
+            cp Tests/Screenshots/covers/cover-*.jpg Resources/
+            # As wide as the phone is long, so that the player shot has no bars.
+            [ "${{ inputs.device }}" = iphone ] && high=884 || high=1080
+            swift Tools/make-demo-clip.swift Resources/screenshot-demo.mp4 596 Resources/cover-bunny.jpg $high
+          else
+            swift Tools/make-demo-clip.swift Resources/screenshot-demo.mp4 14
+          fi
           mark "clip rendered ($(du -h Resources/screenshot-demo.mp4 | cut -f1))"
 
           case "${{ inputs.shots }}" in touch|tabs) touches=yes ;; *) touches= ;; esac
@@ -134,6 +141,7 @@ jobs:
             pages)  only=PanuraScreenshots/StoreScreenshots/testCapturePages ;;
             player) only=PanuraScreenshots/StoreScreenshots/testCapturePlayerControls ;;
             touch)  only=PanuraScreenshots/StoreScreenshots/testSwipesAndTaps ;;
+            listing) only=PanuraScreenshots/StoreScreenshots/testCaptureListing ;;
             tabs)   only=PanuraScreenshots/StoreScreenshots/testSwipesBetweenTabs ;;
             all)    only=PanuraScreenshots ;;
             *)      only=PanuraScreenshots/StoreScreenshots/testCaptureStoreScreenshots ;;

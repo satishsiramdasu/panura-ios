@@ -58,6 +58,26 @@ final class StoreScreenshots: XCTestCase {
         shoot("04-player", screen: "player", settle: Settle.player, tree: false)
     }
 
+    /// The pictures the App Store listing is made of: every one of them goes under a
+    /// headline afterwards. Films with covers, a phone library and a TV are put in.
+    func testCaptureListing() throws {
+        let listing = ["-panura-listing"]
+        // The first launch of a new simulator is a slow one, and is not kept for that.
+        shoot("l00-warm", screen: "home", settle: Settle.plain * 4, tree: false, extra: listing)
+        shoot("l01-found", screen: "found", settle: Settle.web, tree: false, extra: listing)
+        for page in ["remote", "home", "videos", "sources", "library"] {
+            shoot("l02-" + page, screen: page, settle: Settle.plain * 2, tree: false, extra: listing)
+        }
+        for page in [
+            "player-landscape", "player-portrait", "player-portrait-subtitles", "player-portrait-equalizer",
+            "player-landscape-speed", "player-landscape-subtitles",
+        ] {
+            shoot("l03-" + page, screen: page, settle: Settle.controls, tree: false, extra: listing)
+        }
+        shoot("l04-options", screen: "options", settle: Settle.web, tree: false, extra: listing)
+        shoot("l05-web", screen: "web", settle: Settle.web, tree: false, extra: listing)
+    }
+
     /// The player's controls and panels, held both ways and over both engines.
     /// For looking at, not for the store: their names start with "x".
     func testCapturePlayerControls() throws {

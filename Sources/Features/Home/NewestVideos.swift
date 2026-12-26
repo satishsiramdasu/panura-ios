@@ -13,6 +13,13 @@ private final class NewestVideos: NSObject, ObservableObject, PHPhotoLibraryChan
     private var watching = false
 
     func refresh() {
+        #if DEBUG
+        if ScreenshotMode.isListing {
+            access = .allowed
+            videos = ScreenshotMode.library
+            return
+        }
+        #endif
         switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
         case .notDetermined: access = .unasked
         case .authorized, .limited:

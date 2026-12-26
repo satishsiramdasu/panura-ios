@@ -195,6 +195,13 @@ final class LocalVideosModel: ObservableObject {
     /// Maps a Photos status onto a state, leaving `.loading` to mean "allowed,
     /// go and fetch" so the two callers above do not each repeat the switch.
     private func apply(_ status: PHAuthorizationStatus) {
+        #if DEBUG
+        if ScreenshotMode.isListing {
+            all = ScreenshotMode.library
+            state = .loaded(all)
+            return
+        }
+        #endif
         limitedAccess = status == .limited
         switch status {
         case .authorized, .limited: state = .loading
@@ -554,6 +561,9 @@ final class LocalVideosModel: ObservableObject {
     /// screen is worth one, and the answer is kept.
     func loadSize(for item: LocalVideoAsset) {
         guard sizes[item.id] == nil else { return }
+        #if DEBUG
+        if ScreenshotMode.isListing { return }
+        #endif
         let asset = item.asset
         let id = item.id
         Task.detached(priority: .utility) {
