@@ -138,7 +138,7 @@ extension DownloadEntry {
     /// one of the video itself.
     var picture: HomePosterCard.Picture {
         var pictures = [HomePosterCard.Picture.web(poster, posterAlt)].compactMap { $0 }
-        if let playableURL { pictures.append(.video(playableURL)) }
+        if status == .complete, let playableURL { pictures.append(.video(playableURL)) }
         return .first(pictures)
     }
 
@@ -220,11 +220,10 @@ private struct DownloadRow: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                PosterThumb(
-                    url: entry.poster.flatMap(URL.init(string:)),
-                    alternate: entry.posterAlt.flatMap(URL.init(string:)),
+                PlayedThumb(
+                    picture: entry.picture,
                     fallback: entry.status == .failed ? "exclamationmark.triangle" : "film",
-                    width: 120, height: 68, corner: 10
+                    width: 120, height: 68
                 )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(entry.shownTitle)

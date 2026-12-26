@@ -363,7 +363,7 @@ extension BrowsingStore {
     }
 }
 
-private enum LibraryRowMetrics {
+enum LibraryRowMetrics {
     static let width: CGFloat = 112
     static let height: CGFloat = 63
 }
@@ -421,22 +421,19 @@ private struct LibraryRow<Thumb: View, Line: View>: View {
     }
 }
 
-/// The picture of something played, wherever there is one.
-private struct PlayedThumb: View {
+/// The picture of something played or saved, wherever there is one.
+struct PlayedThumb: View {
     let picture: HomePosterCard.Picture
     let fallback: String
+    var width: CGFloat = LibraryRowMetrics.width
+    var height: CGFloat = LibraryRowMetrics.height
     @State private var image: UIImage?
 
     var body: some View {
-        PosterThumb(
-            image: image, fallback: fallback,
-            width: LibraryRowMetrics.width, height: LibraryRowMetrics.height, corner: 10
-        )
-        .task(id: picture) {
-            image = await picture.image(
-                size: CGSize(width: LibraryRowMetrics.width * 3, height: LibraryRowMetrics.height * 3)
-            )
-        }
+        PosterThumb(image: image, fallback: fallback, width: width, height: height, corner: 10)
+            .task(id: picture) {
+                image = await picture.image(size: CGSize(width: width * 3, height: height * 3))
+            }
     }
 }
 
