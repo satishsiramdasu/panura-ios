@@ -1,7 +1,7 @@
 import XCTest
 @testable import PanuraPlayer
 
-/// The one row on Home for what is being watched, put aside and finished.
+/// The one row on Home for what is being watched and what is finished.
 @MainActor
 final class HomeWatchTests: XCTestCase {
     private func shown(_ picked: LibraryTab?, watching: Int = 0, later: Int = 0, history: Int = 0) -> LibraryTab? {
@@ -16,10 +16,15 @@ final class HomeWatchTests: XCTestCase {
 
     func testTheFirstListWithSomethingInItIsShown() {
         XCTAssertNil(shown(nil))
-        XCTAssertNil(shown(.later), "no section with nothing in any of them")
+        XCTAssertNil(shown(.history), "no section with nothing in either of them")
         XCTAssertEqual(shown(nil, watching: 1, later: 2, history: 3), .watching)
-        XCTAssertEqual(shown(nil, later: 2, history: 3), .later)
         XCTAssertEqual(shown(nil, history: 3), .history)
+    }
+
+    func testWatchLaterIsNotOneOfThem() {
+        XCTAssertEqual(LibraryTab.tabs, [.watching, .history])
+        XCTAssertNil(shown(nil, later: 2), "it has a section of its own")
+        XCTAssertEqual(shown(nil, later: 2, history: 3), .history)
     }
 
     func testAPickedListStaysEmptyOrNot() {

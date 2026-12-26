@@ -90,6 +90,8 @@ enum ScreenshotMode {
         case "settings-browser": return .settings(.browser)
         case "settings-subtitles": return .settings(.subtitles)
         case "settings-about": return .settings(.about)
+        case "settings-news": return .settings(.whatsNew)
+        case "later": return .library(.later)
         case "help": return .help
         case "report": return .report
         case "clear": return .clearData

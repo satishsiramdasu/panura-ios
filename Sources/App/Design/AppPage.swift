@@ -4,6 +4,8 @@ import SwiftUI
 /// button, one more seat.
 struct AppHeader<End: View>: View {
     let title: String
+    /// Small beside the name: the version, on Home.
+    var note: String?
     @ViewBuilder var end: End
 
     var body: some View {
@@ -13,14 +15,22 @@ struct AppHeader<End: View>: View {
                 .scaledToFit()
                 .frame(width: 34, height: 34)
                 .accessibilityHidden(true)
-            Text(title)
-                .font(.title2.weight(.bold))
-                .foregroundStyle(PanuraTheme.onSurface)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .padding(.leading, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text(title)
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(PanuraTheme.onSurface)
+                    .minimumScaleFactor(0.75)
+                    .accessibilityAddTraits(.isHeader)
+                if let note {
+                    Text(note)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(PanuraTheme.onSurfaceVariant)
+                        .fixedSize()
+                }
+            }
+            .lineLimit(1)
+            .padding(.leading, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
             GlassRow {
                 CastToolbarButton().buttonGlass(Circle())
                 end

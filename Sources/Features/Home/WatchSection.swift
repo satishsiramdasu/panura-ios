@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// What you were watching, what you put aside and what you finished, one row on
-/// Home between them. The whole lists are the Library's, and so is clearing them.
+/// What you were watching and what you finished, one row on Home between them,
+/// and what you put aside in a row of its own. The whole lists are the Library's,
+/// and so is clearing them.
 ///
-/// Every visit to Home starts at the first list with something in it.
+/// Every visit to Home starts at the first of the two with something in it.
 struct WatchSection: View {
     /// What stands on Home's bar.
     let onBar: CGFloat
@@ -30,7 +31,7 @@ struct WatchSection: View {
     }
 
     var body: some View {
-        let tabs = LibraryTab.allCases
+        let tabs = LibraryTab.tabs
         // Always there, to be told of a visit with nothing in any list yet.
         VStack(alignment: .leading, spacing: 0) {
             if let tab = LibraryTab.onHome(picked: picked, count: store.count) {
@@ -42,19 +43,24 @@ struct WatchSection: View {
                         HomeRow { cards(tab) }.id(tab)
                     }
                 }
-                .swipesTabsPastRow(tab.rawValue, of: tabs.count, extra: onBar) { picked = tabs[$0] }
+                .swipesTabsPastRow(tabs.firstIndex(of: tab) ?? 0, of: tabs.count, extra: onBar) { picked = tabs[$0] }
                 .padding(.bottom, HomeView.sectionGap)
+            }
+            if !store.watchLater.isEmpty {
+                SectionTitle(title: LibraryTab.later.label) { Shell.shared.open(.library(.later)) }
+                HomeRow { ForEach(store.watchLater.prefix(Self.most)) { card($0) } }
+                    .padding(.bottom, HomeView.sectionGap)
             }
         }
         .onChange(of: isInFront) { if $0 { picked = nil } }
     }
 
-    // MARK: the three names
+    // MARK: the two names
 
     private func header(_ tab: LibraryTab) -> some View {
         HStack(spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                ForEach(LibraryTab.allCases, id: \.self) { name($0, isOn: $0 == tab) }
+                ForEach(LibraryTab.tabs, id: \.self) { name($0, isOn: $0 == tab) }
             }
             // The first name starts where the cards do.
             .padding(.leading, -7)
@@ -97,10 +103,10 @@ struct WatchSection: View {
 
     @ViewBuilder
     private func cards(_ tab: LibraryTab) -> some View {
-        switch tab {
-        case .watching: ForEach(store.continueWatching) { card($0) }
-        case .later: ForEach(store.watchLater.prefix(Self.most)) { card($0) }
-        case .history: ForEach(store.watchedLog.prefix(Self.most)) { card($0) }
+        if tab == .history {
+            ForEach(store.watchedLog.prefix(Self.most)) { card($0) }
+        } else {
+            ForEach(store.continueWatching) { card($0) }
         }
     }
 
@@ -173,13 +179,11 @@ struct WatchSection: View {
     /// What belongs in a list with nothing in it, as tall as a row of cards:
     /// nothing under it moves.
     private func note(_ tab: LibraryTab) -> some View {
-        let text: String
-        switch tab {
-        case .watching: text = "Videos you stop part-way through wait here."
-        case .later: text = "Tap the clock beside a found video and it waits here."
-        case .history: text = "Videos you watch to the end are listed here."
-        }
-        return Text(text)
+        Text(
+            tab == .history
+                ? "Videos you watch to the end are listed here."
+                : "Videos you stop part-way through wait here."
+        )
             .font(.caption)
             .foregroundStyle(PanuraTheme.onSurfaceVariant)
             .multilineTextAlignment(.center)

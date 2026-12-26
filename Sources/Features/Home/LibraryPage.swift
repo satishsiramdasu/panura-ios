@@ -1,21 +1,26 @@
 import SwiftUI
 
 /// The three lists of what somebody watches.
-enum LibraryTab: Int, CaseIterable {
-    case watching, later, history
+enum LibraryTab: CaseIterable {
+    case watching, history
+    /// On a page and in a section of its own: it is picked by hand, not by watching.
+    case later
+
+    /// The two that share a place, a swipe apart.
+    static let tabs: [LibraryTab] = [.watching, .history]
 
     var label: String {
         switch self {
-        case .watching: return "Continue"
-        case .later: return "Later"
+        case .watching: return "Continue Watching"
         case .history: return "History"
+        case .later: return "Watch Later"
         }
     }
 
-    /// Which one Home shows: the one that was picked, or else the first with
-    /// something in it. Nil for no section at all.
+    /// Which of the two Home shows: the one that was picked, or else the first
+    /// with something in it. Nil for no section at all.
     static func onHome(picked: LibraryTab?, count: (LibraryTab) -> Int) -> LibraryTab? {
-        allCases.first { count($0) > 0 }.map { picked ?? $0 }
+        tabs.first { count($0) > 0 }.map { picked ?? $0 }
     }
 }
 
@@ -32,24 +37,28 @@ struct LibraryPage: View {
     @State private var busy: String?
 
     private var count: Int { store.count(of: tab) }
+    /// Nil for the list that has the page to itself.
+    private var place: Int? { LibraryTab.tabs.firstIndex(of: tab) }
 
-    private func pick(_ index: Int) { shell.library = LibraryTab.allCases[index] }
+    private func pick(_ index: Int) { shell.library = LibraryTab.tabs[index] }
 
     var body: some View {
-        InnerPage(title: "Library", options: options) {
+        InnerPage(title: place == nil ? tab.label : "Library", options: options) {
             FloatingPage {
                 VStack(spacing: 8) {
-                    GlassTabs(
-                        labels: LibraryTab.allCases.map(\.label), selected: tab.rawValue,
-                        count: { index in
-                            let count = store.count(of: LibraryTab.allCases[index])
-                            return count == 0 ? nil : shortCount(count)
-                        },
-                        onSelect: pick
-                    )
-                    .padding(.horizontal, 16)
+                    if let place {
+                        GlassTabs(
+                            labels: LibraryTab.tabs.map(\.label), selected: place,
+                            count: { index in
+                                let count = store.count(of: LibraryTab.tabs[index])
+                                return count == 0 ? nil : shortCount(count)
+                            },
+                            onSelect: pick
+                        )
+                        .padding(.horizontal, 16)
+                    }
                     Group { if count == 0 { empty } else { list } }
-                        .swipesTabs(tab.rawValue, of: LibraryTab.allCases.count, onSelect: pick)
+                        .swipesTabs(place ?? 0, of: place == nil ? 1 : LibraryTab.tabs.count, onSelect: pick)
                 }
             } bar: {
                 FloatingControls(home: shell.homeUnderLibrary, onBack: { shell.closeLibrary() }) {

@@ -51,7 +51,7 @@ struct HomeView: View {
     var body: some View {
         let start = start
         VStack(spacing: 0) {
-            AppHeader(title: "Panura") { AppMenu(onHome: true) }
+            AppHeader(title: "Panura", note: "v" + VersionStore.installedVersionName) { AppMenu(onHome: true) }
             FloatingPage(extra: cardSpace) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {

@@ -111,8 +111,8 @@ final class StoreScreenshots: XCTestCase {
     /// For looking at, not for the store.
     func testCapturePages() throws {
         let pages = [
-            "home", "newcomer", "welcome", "address", "cast", "videos", "links", "saved", "library",
-            "settings", "settings-browser", "settings-subtitles", "settings-about", "help", "report",
+            "home", "newcomer", "welcome", "address", "cast", "videos", "links", "saved", "library", "later",
+            "settings", "settings-browser", "settings-subtitles", "settings-about", "settings-news", "help", "report",
             "clear", "playlist", "playlist-groups", "playlist-films", "links-playlist",
         ]
         for (index, page) in pages.enumerated() {
@@ -219,8 +219,7 @@ final class StoreScreenshots: XCTestCase {
         let library = open("library")
         expect("History", in: library)
         swipe(library, left: false)
-        expect("Later", in: library)
-        swipe(library, left: false)
+        expect("Continue", in: library)
         swipe(library, left: false)
         expect("Continue", in: library)
         keep("t6-library-continue")
@@ -235,25 +234,23 @@ final class StoreScreenshots: XCTestCase {
         keep("t8-library-removed")
         XCTAssertFalse(row.exists, "still in the list")
         swipe(library, left: true)
-        expect("Later", in: library)
+        expect("History", in: library)
         library.terminate()
 
-        // The same three on Home, where the row slides first and only then gives way.
+        // The same two on Home, where the row slides first and only then gives way.
         let home = open("home")
         expect("Continue", in: home)
         swipeRow(home, left: true)
         expect("Continue", in: home)
-        for (name, shot) in [("Later", "t8b-home-later"), ("History", "t8c-home-history")] {
-            var swipes = 0
-            while !tab(name, in: home).isSelected, swipes < 8 {
-                swipeRow(home, left: true)
-                swipes += 1
-            }
-            expect(name, in: home)
-            keep(shot)
+        var swipes = 0
+        while !tab("History", in: home).isSelected, swipes < 8 {
+            swipeRow(home, left: true)
+            swipes += 1
         }
+        expect("History", in: home)
+        keep("t8c-home-history")
         swipeRow(home, left: false)
-        expect("Later", in: home)
+        expect("Continue", in: home)
         tab("History", in: home).tap()
         Thread.sleep(forTimeInterval: 1.5)
         expect("History", in: home)
@@ -267,6 +264,12 @@ final class StoreScreenshots: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         expect("Continue", in: home)
         keep("t8e-home-again")
+        // Watch Later has a section, and a page, to itself.
+        home.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Show all")).element(boundBy: 1).tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertTrue(home.staticTexts["Watch Later"].firstMatch.isHittable, "Show all did not open Watch Later")
+        XCTAssertFalse(home.staticTexts["Library"].firstMatch.exists, "Watch Later opened inside the Library")
+        keep("t8f-home-watch-later")
         home.terminate()
 
         let playlist = open("playlist")
@@ -291,7 +294,7 @@ final class StoreScreenshots: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
     }
 
-    /// The row under the three names on Home, wherever the screen has it.
+    /// The row under the two names on Home, wherever the screen has it.
     private func swipeRow(_ app: XCUIApplication, left: Bool) {
         let names = tab("Continue", in: app).frame
         swipe(app, left: left, at: (names.maxY + 60) / app.frame.height)
