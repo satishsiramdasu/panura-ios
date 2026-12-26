@@ -80,7 +80,9 @@ final class StoreScreenshots: XCTestCase {
             if UIDevice.current.userInterfaceIdiom == .pad {
                 XCUIDevice.shared.orientation = page.contains("landscape") ? .landscapeLeft : .portrait
             }
-            shoot("l03-" + page, screen: page, settle: Settle.controls, tree: false, extra: listing)
+            // Only one of the two players has an equalizer.
+            let engine = page.hasSuffix("equalizer") ? ["-player_engine_mode", "vlc"] : []
+            shoot("l03-" + page, screen: page, settle: Settle.controls, tree: false, extra: listing + engine)
         }
     }
 
@@ -117,7 +119,14 @@ final class StoreScreenshots: XCTestCase {
         ]
         for (index, page) in pages.enumerated() {
             // The first launch of a new simulator is a slow one.
-            let settle = index == 0 ? Settle.plain * 4 : page.hasPrefix("playlist") ? Settle.plain * 2 : Settle.plain
+            let settle: TimeInterval
+            switch page {
+            case _ where index == 0: settle = Settle.plain * 4
+            // Fetched from the site.
+            case "settings-news": settle = Settle.web
+            case _ where page.hasPrefix("playlist"): settle = Settle.plain * 2
+            default: settle = Settle.plain
+            }
             shoot(String(format: "p%02d-", index + 1) + page, screen: page, settle: settle, tree: false)
         }
         shoot("p30-web", screen: "web", settle: Settle.web, tree: false)
