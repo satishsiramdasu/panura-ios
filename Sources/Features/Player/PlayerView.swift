@@ -308,6 +308,14 @@ struct PlayerView<Model: PlayerEngine>: View {
             #if DEBUG
             if let shown = ScreenshotMode.playerPanel { panel = shown; showControls = false }
             if let shown = ScreenshotMode.playerMenu { quickMenu = shown; hideAt = nil }
+            if ScreenshotMode.isListing {
+                model.setEqualizer(ScreenshotMode.equalizer(from: model.equalizer))
+                Task { @MainActor in
+                    // Once the size of the video is known. An iPad is far from its shape.
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    if UIDevice.current.userInterfaceIdiom == .pad { model.setAspect(.fill) }
+                }
+            }
             #endif
         }
         .onDisappear {

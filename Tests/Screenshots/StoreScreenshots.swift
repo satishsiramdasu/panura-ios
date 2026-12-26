@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// The App Store screenshots, captured in the simulator so they do not depend on
@@ -63,7 +64,8 @@ final class StoreScreenshots: XCTestCase {
     func testCaptureListing() throws {
         let listing = ["-panura-listing"]
         // The first launch of a new simulator is a slow one, and is not kept for that.
-        shoot("l00-warm", screen: "home", settle: Settle.plain * 4, tree: false, extra: listing)
+        // Nor is the first web page, which an iPad had not finished in time.
+        shoot("l00-warm", screen: "web", settle: Settle.web * 2, tree: false, extra: listing)
         shoot("l01-found", screen: "found", settle: Settle.web, tree: false, extra: listing)
         for page in ["home", "remote", "videos", "sources", "library"] {
             // The remote opens over Home once that has settled.
@@ -74,10 +76,12 @@ final class StoreScreenshots: XCTestCase {
             "player-landscape", "player-portrait", "player-portrait-subtitles", "player-portrait-equalizer",
             "player-landscape-speed", "player-landscape-subtitles",
         ] {
+            // An iPhone is turned by the app. An iPad only turns with the device.
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                XCUIDevice.shared.orientation = page.contains("landscape") ? .landscapeLeft : .portrait
+            }
             shoot("l03-" + page, screen: page, settle: Settle.controls, tree: false, extra: listing)
         }
-        shoot("l04-options", screen: "options", settle: Settle.web, tree: false, extra: listing)
-        shoot("l05-web", screen: "web", settle: Settle.web, tree: false, extra: listing)
     }
 
     /// The player's controls and panels, held both ways and over both engines.

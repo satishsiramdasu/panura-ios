@@ -168,6 +168,14 @@ enum ScreenshotMode {
         playerOptions.last.flatMap(PlayerPanelKind.init(rawValue:))
     }
 
+    /// Switched on, with a preset chosen.
+    static func equalizer(from current: PlayerEqualizer) -> PlayerEqualizer {
+        var on = current
+        on.enabled = true
+        if let movie = PlayerEqualizer.presets.first(where: { $0.name == "Movie" }) { on.gains = movie.gains }
+        return on
+    }
+
     /// A menu of the bottom bar, open from the start. Only those with a name no
     /// card has: "speed", "quality".
     static var playerMenu: QuickMenuKind? {
