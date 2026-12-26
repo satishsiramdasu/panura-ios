@@ -28,10 +28,7 @@ struct HomeView: View {
     @State private var addingSource = false
     @State private var options: SourceOptions.Subject?
     @State private var searching = false
-    @State private var checkingResume: String?
-    @State private var openingLater: String?
     @State private var removing: ResumeEntry?
-    @State private var clearing = false
     @State private var toast: String?
 
     private var start: HomeStart {
@@ -65,8 +62,7 @@ struct HomeView: View {
                             .padding(.horizontal, 16)
                             .padding(.bottom, Self.sectionGap)
                         }
-                        if !store.continueWatching.isEmpty { continueWatching }
-                        if !store.watchLater.isEmpty { watchLater }
+                        WatchSection(onRemove: { removing = $0 }, onSay: { toast = $0 })
                         if start.phone {
                             NewestOnPhone(
                                 resuming: Set(store.continueWatching.filter(\.isLocal).map(\.title)),
@@ -109,11 +105,6 @@ struct HomeView: View {
                 AlertButton("Remove", icon: "trash", danger: true) { store.removeCard(entry) }
             }
         }
-        .confirmPanel(
-            isPresented: $clearing, title: "Clear Continue Watching",
-            text: "Remove all \(store.continueWatching.count) items? The videos stay, saved ones too; only the resume points go.",
-            action: "Clear all"
-        ) { store.clearWatching() }
         .welcomeNotice()
     }
 
@@ -151,121 +142,6 @@ struct HomeView: View {
     private static func host(_ address: String) -> String {
         let host = URL(string: address)?.host ?? address
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-    }
-
-    // MARK: - watching
-
-    private var continueWatching: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SectionTitle(title: "Continue Watching", action: "Clear all", icon: "trash") { clearing = true }
-            HomeRow {
-                ForEach(store.continueWatching) { entry in
-                    HomePosterCard(
-                        key: entry.url,
-                        title: entry.title,
-                        picture: entry.picture,
-                        fallback: entry.isLocal ? "film" : "link",
-                        chip: entry.isUpNext ? "Next episode" : entry.timeLeftLabel,
-                        progress: entry.progress,
-                        busy: checkingResume == entry.url,
-                        expired: entry.isExpired
-                    )
-                    .overlay { if entry.isExpired { expiredMenu(entry) } }
-                    .onTapGesture { if !entry.isExpired { resume(entry) } }
-                    .contextMenu {
-                        Button(role: .destructive) { removing = entry } label: {
-                            Label("Remove", systemImage: "trash")
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.bottom, Self.sectionGap)
-    }
-
-    /// For a card whose link has gone: a tap offers the page it came from.
-    private func expiredMenu(_ entry: ResumeEntry) -> some View {
-        Menu {
-            Section("This link has expired. The page it came from may still work.") {
-                if let page = entry.sourcePage {
-                    Button { Shell.shared.browse(page.absoluteString) } label: {
-                        Label("Visit website", systemImage: "safari")
-                    }
-                }
-                Button(role: .destructive) { store.removeCard(entry) } label: {
-                    Label("Delete", systemImage: "trash")
-                }
-            }
-        } label: {
-            Color.clear.contentShape(Rectangle())
-        }
-        .menuOrder(.fixed)
-        .accessibilityLabel(entry.title + ", link expired")
-    }
-
-    private func resume(_ entry: ResumeEntry) {
-        guard checkingResume == nil else { return }
-        checkingResume = entry.url
-        Task {
-            let item = await BrowsingStore.playable(entry.mediaItem, seconds: entry.duration)
-            checkingResume = nil
-            if let item {
-                PlaybackSession.shared.play(item)
-            } else if LocalVideosModel.isLibrary(entry.mediaItem) {
-                // Kept as it is: iCloud may only be out of reach.
-                toast = "Couldn't open that video. It may be deleted, or still in iCloud."
-            } else {
-                store.markExpired(url: entry.url)
-                toast = "That link has expired."
-            }
-        }
-    }
-
-    private var watchLater: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SectionTitle(title: "Watch Later", action: "Show all") { Shell.shared.open(.library(.later)) }
-            HomeRow {
-                ForEach(store.watchLater.prefix(20)) { entry in
-                    HomePosterCard(
-                        key: entry.url,
-                        title: entry.title,
-                        picture: entry.isLocal == true
-                            ? .library(entry.url) : .web(entry.poster, entry.posterAlt),
-                        fallback: entry.isLocal == true || entry.stream != nil ? "film" : "globe",
-                        busy: openingLater == entry.url
-                    )
-                    .onTapGesture { openLater(entry) }
-                    .contextMenu {
-                        Button(role: .destructive) { store.removeWatchLater(url: entry.url) } label: {
-                            Label("Remove", systemImage: "trash")
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.bottom, Self.sectionGap)
-    }
-
-    private func openLater(_ entry: SiteEntry) {
-        if let film = entry.stream {
-            PlaybackSession.shared.play(film)
-            return
-        }
-        guard entry.isLocal == true else {
-            // The page, so its stream is found again.
-            Shell.shared.browse(entry.url)
-            return
-        }
-        guard openingLater == nil else { return }
-        openingLater = entry.url
-        Task {
-            defer { openingLater = nil }
-            guard let url = await LocalVideosModel.resolveURL(localIdentifier: entry.url) else {
-                toast = "Couldn't open that video. It may still be in iCloud."
-                return
-            }
-            PlaybackSession.shared.play(.library(entry.url, title: entry.title, url: url))
-        }
     }
 
     // MARK: - your videos

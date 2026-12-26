@@ -192,7 +192,7 @@ final class StoreScreenshots: XCTestCase {
 
         let library = open("library")
         expect("History", in: library)
-        swipe(library, left: true)
+        swipe(library, left: false)
         expect("Later", in: library)
         swipe(library, left: false)
         swipe(library, left: false)
@@ -209,8 +209,24 @@ final class StoreScreenshots: XCTestCase {
         keep("t8-library-removed")
         XCTAssertFalse(row.exists, "still in the list")
         swipe(library, left: true)
-        expect("History", in: library)
+        expect("Later", in: library)
         library.terminate()
+
+        // The same three on Home, by name: a row of cards slides under a finger.
+        let home = open("home")
+        expect("Continue", in: home)
+        for (name, shot) in [("Later", "t8b-home-later"), ("History", "t8c-home-history")] {
+            home.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch.tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            expect(name, in: home)
+            keep(shot)
+        }
+        home.buttons["Show all"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertTrue(home.staticTexts["Library"].firstMatch.isHittable, "Show all did not open the Library")
+        expect("History", in: home)
+        keep("t8d-home-show-all")
+        home.terminate()
 
         let playlist = open("playlist")
         Thread.sleep(forTimeInterval: Settle.plain)

@@ -186,7 +186,7 @@ enum ScreenshotMode {
         defaults.removeObject(forKey: "iptv_sources")
         if screen == "welcome" { defaults.set(false, forKey: "welcome_read") }
         guard screen != "newcomer", screen != "welcome" else {
-            ["home_host_visits", "home_bookmarks", "home_resume", "home_history"]
+            ["home_host_visits", "home_bookmarks", "home_resume", "home_history", "home_watch_later", "home_watched"]
                 .forEach(defaults.removeObject)
             return
         }
@@ -224,6 +224,16 @@ enum ScreenshotMode {
         write(visits, "home_host_visits")
         write(bookmarks, "home_bookmarks")
         write(resumes, "home_resume")
+        write([
+            SiteEntry(url: "https://archive.org/details/mountain-walk", title: "Mountain walk"),
+            SiteEntry(url: "https://archive.org/details/night-train", title: "Night train"),
+        ], "home_watch_later")
+        write([
+            WatchedEntry(
+                url: "https://archive.org/download/demo/harbour-lights.mp4", title: "Harbour lights",
+                finished: ago(hours: 20)
+            ),
+        ], "home_watched")
         // Recents is per-page where the tally above is per-host; both grids are
         // on Home, and one of them being empty is as obvious as both.
         write(screen == "address" ? pages : bookmarks, "home_history")
@@ -288,10 +298,7 @@ enum ScreenshotMode {
                     timer.invalidate()
                     return
                 }
-                // Not "is the URL nil": the browser lands on its own start page
-                // (the search engine), so it never is, the
-                // fixture load never fired, and the first browser shot was of a
-                // Google results page. Retry until the page asked for is the one
+                // Not "is the URL nil": retry until the page asked for is the one
                 // showing.
                 //
                 // `isLoading` keeps the retry from restarting a load already in

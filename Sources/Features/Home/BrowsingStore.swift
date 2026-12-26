@@ -270,6 +270,9 @@ struct WatchedEntry: Codable, Identifiable, Hashable {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
+    /// Where it came from: still there when the signed link is not.
+    var site: String? { URL(string: url)?.host.map { "https://\($0)/" } }
+
     var mediaItem: MediaItem {
         var item = MediaItem(
             title: title,

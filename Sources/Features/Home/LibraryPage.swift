@@ -2,19 +2,25 @@ import SwiftUI
 
 /// The three lists of what somebody watches.
 enum LibraryTab: Int, CaseIterable {
-    case watching, history, later
+    case watching, later, history
 
     var label: String {
         switch self {
         case .watching: return "Continue"
-        case .history: return "History"
         case .later: return "Later"
+        case .history: return "History"
         }
+    }
+
+    /// Which one Home shows: the one that was picked, or else the first with
+    /// something in it. Nil for no section at all.
+    static func onHome(picked: LibraryTab?, count: (LibraryTab) -> Int) -> LibraryTab? {
+        allCases.first { count($0) > 0 }.map { picked ?? $0 }
     }
 }
 
 /// Everything the app remembers about what you watch: what you are part-way
-/// through, what you finished, and what you set aside.
+/// through, what you set aside, and what you finished.
 struct LibraryPage: View {
     let tab: LibraryTab
 
@@ -25,7 +31,7 @@ struct LibraryPage: View {
     @State private var clearing = false
     @State private var busy: String?
 
-    private var count: Int { count(of: tab) }
+    private var count: Int { store.count(of: tab) }
 
     private func pick(_ index: Int) { shell.library = LibraryTab.allCases[index] }
 
@@ -36,7 +42,7 @@ struct LibraryPage: View {
                     GlassTabs(
                         labels: LibraryTab.allCases.map(\.label), selected: tab.rawValue,
                         count: { index in
-                            let count = count(of: LibraryTab.allCases[index])
+                            let count = store.count(of: LibraryTab.allCases[index])
                             return count == 0 ? nil : shortCount(count)
                         },
                         onSelect: pick
@@ -217,7 +223,7 @@ struct LibraryPage: View {
     /// because this list is long and mostly old.
     private func open(_ entry: WatchedEntry) {
         if entry.isExpired {
-            if let host = URL(string: entry.url)?.host { shell.browse("https://\(host)/") }
+            if let site = entry.site { shell.browse(site) }
             return
         }
         play(entry.mediaItem) { store.markWatchedExpired(url: entry.url) }
@@ -245,14 +251,6 @@ struct LibraryPage: View {
     }
 
     // MARK: words
-
-    private func count(of tab: LibraryTab) -> Int {
-        switch tab {
-        case .watching: return store.continueWatching.count
-        case .history: return store.watchedLog.count
-        case .later: return store.watchLater.count
-        }
-    }
 
     private var options: [PageOption] {
         var options = [PageOption]()
@@ -334,6 +332,16 @@ struct LibraryPage: View {
         let total = Int(max(seconds, 0))
         let h = total / 3600, m = (total % 3600) / 60, s = total % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+}
+
+extension BrowsingStore {
+    func count(of tab: LibraryTab) -> Int {
+        switch tab {
+        case .watching: return continueWatching.count
+        case .later: return watchLater.count
+        case .history: return watchedLog.count
+        }
     }
 }
 

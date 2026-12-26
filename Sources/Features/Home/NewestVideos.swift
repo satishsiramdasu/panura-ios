@@ -89,7 +89,7 @@ struct NewestOnPhone: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, HomeView.sectionGap)
             } else if !videos.isEmpty {
-                SectionTitle(title: Self.isPad ? "On This iPad" : "On This iPhone", action: "Show all") {
+                SectionTitle(title: Self.isPad ? "On This iPad" : "On This iPhone") {
                     Shell.shared.open(.videos)
                 }
                 HomeRow {

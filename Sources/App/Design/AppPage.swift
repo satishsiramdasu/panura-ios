@@ -92,10 +92,6 @@ struct AppMenu: View {
                 }
             }
             Section {
-                item("Watch history", "clock.arrow.circlepath") { Shell.shared.open(.library(.history)) }
-                item("Watch later", "clock") { Shell.shared.open(.library(.later)) }
-            }
-            Section {
                 item("Settings", "gearshape") { Shell.shared.open(.settings(nil)) }
                 item("Help", "questionmark.circle") { Shell.shared.open(.help) }
                 item("Report a problem", "exclamationmark.bubble") { Shell.shared.open(.report) }
@@ -152,12 +148,11 @@ extension InnerPage where End == AppMenu {
     }
 }
 
-/// The name over a group of cards, and what can be done to all of them.
+/// The name over a group of cards, and the way to all of them.
 struct SectionTitle: View {
     let title: String
-    var action: String?
-    var icon: String?
-    var onAction: () -> Void = {}
+    /// Goes to the whole of what the section shows some of.
+    var onShowAll: (() -> Void)?
 
     var body: some View {
         HStack {
@@ -166,32 +161,32 @@ struct SectionTitle: View {
                 .foregroundStyle(PanuraTheme.onSurface)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
-            if let action {
-                Button(action: onAction) {
-                    HStack(spacing: 4) {
-                        if let icon {
-                            Image(systemName: icon)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                        }
-                        Text(action)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(PanuraTheme.onSurface)
-                        if icon == nil {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(PanuraTheme.onSurfaceVariant)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .glass(Capsule())
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
+            if let onShowAll { ShowAllButton(action: onShowAll) }
         }
         .frame(minHeight: 30)
         .padding(.horizontal, 16)
+    }
+}
+
+struct ShowAllButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text("Show all")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(PanuraTheme.onSurface)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(PanuraTheme.onSurfaceVariant)
+            }
+            .fixedSize()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .glass(Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }
