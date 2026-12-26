@@ -29,7 +29,7 @@ enum SearchEngine: String, CaseIterable {
         }
     }
 
-    /// What the browser opens on when it has no page of its own.
+    /// Its front page.
     var home: URL { URL(string: "https://\(host)/")! }
 
     func results(for words: String) -> URL {

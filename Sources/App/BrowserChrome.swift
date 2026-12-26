@@ -21,7 +21,6 @@ final class BrowserChrome: ObservableObject {
     var reload: () -> Void = {}
     var stop: () -> Void = {}
     var switchPrivate: (Bool) -> Void = { _ in }
-    var closePage: () -> Void = {}
 
     private init() {}
 }

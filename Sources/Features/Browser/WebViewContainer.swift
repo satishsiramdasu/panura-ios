@@ -232,15 +232,14 @@ struct WebViewContainer: UIViewRepresentable {
         )
         webView.scrollView.refreshControl = refresh
         context.coordinator.observe(webView)
-        // The page that was open, not the start page.
+        // The page that was open, if there was one. This view is rebuilt more
+        // often than it looks: the identity carries private mode and two
+        // settings, and on iPad a Split View resize changes the layout around it.
         //
-        // This view is rebuilt more often than it looks: the identity carries
-        // private mode and two settings, and on iPad a Split View resize
-        // changes the layout around it. Every one of those used to land on
-        // the search page. Private mode is the exception and clears `currentURL`
-        // itself before it flips, because carrying a page across that boundary
-        // is the one thing the boundary exists to prevent.
-        let first = BrowserSession.shared.lastURL ?? SearchEngine.current.home
+        // And nothing where there was none. The search page used to be loaded
+        // then, at every launch: nobody had asked for it, and it was what showed
+        // for a moment under the first page somebody did open.
+        guard let first = BrowserSession.shared.lastURL else { return webView }
         // Site rules are NOT injected here - the manifest names no domains and the
         // salt must never enter a web view. Instead each frame posts `ready` and we
         // push back only that frame's own resolved rule (see the message handler).
@@ -250,6 +249,14 @@ struct WebViewContainer: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {}
+
+    /// A web view may outlast the screen it was on by a moment. What it was
+    /// playing stops now, and it has nothing more to say about the page.
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.leave()
+        webView.pauseAllMediaPlayback(completionHandler: nil)
+        webView.stopLoading()
+    }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUIDelegate {
         let model: BrowserModel
@@ -286,6 +293,7 @@ struct WebViewContainer: UIViewRepresentable {
                 },
                 webView.observe(\.title, options: [.new]) { [weak self] wv, _ in
                     Task { @MainActor in
+                        guard self?.isGone == false else { return }
                         self?.model.pageTitle = wv.title ?? ""
                         self?.pageStirred()
                     }
@@ -343,6 +351,15 @@ struct WebViewContainer: UIViewRepresentable {
 
         }
 
+        func leave() {
+            observations = []
+            isGone = true
+        }
+
+        /// The web view has been replaced. What it reported just before is still on
+        /// its way, and is about a page that was closed.
+        private var isGone = false
+
         // MARK: history
 
         @MainActor private lazy var pageLog = PageLog(open: { [weak self] in self?.openPage() }) { [weak self] page in
@@ -391,7 +408,7 @@ struct WebViewContainer: UIViewRepresentable {
         /// navigated.
         @MainActor
         private func routeChanged(to url: URL) {
-            guard url.absoluteString != lastRouteKey else { return }
+            guard !isGone, url.absoluteString != lastRouteKey else { return }
             lastRouteKey = url.absoluteString
             model.currentURL = url
             rereadPoster(url)
@@ -416,7 +433,7 @@ struct WebViewContainer: UIViewRepresentable {
 
         @MainActor
         private func documentChanged(_ url: URL?) {
-            guard let url else { return }
+            guard !isGone, let url else { return }
             model.currentURL = url
             rereadPoster(url)
 
@@ -467,6 +484,7 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didCommit nav: WKNavigation!) {
             if nav === opening { opening = nil }
+            model.isDrawn = true
             if BrowsingStore.shared.recordHistory { pageLog.loaded() }
             if loadNext(in: webView) { return }
             if isGoingBack { model.repeatUserAgent() }

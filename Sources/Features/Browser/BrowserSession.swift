@@ -40,14 +40,27 @@ final class BrowserSession: ObservableObject {
     /// toggle used to close whatever was open without asking. And the web view
     /// is rebuilt often enough - private mode, two settings, an iPad resize -
     /// that `makeUIView` needs somewhere outside the view tree to read the page
-    /// back from, or every rebuild lands on the start page.
+    /// back from, or every rebuild comes up empty.
     @Published private(set) var lastURL: URL?
 
-    /// Whether there is a page worth warning about. The start page is not one.
+    /// Counts the pages closed. Each leaves an empty web view behind, with
+    /// nothing in it to go back to.
+    @Published private(set) var closed = 0
+
+    /// Whether there is a page worth warning about. A search engine's front page
+    /// is not one.
     var hasPage: Bool { lastURL.map { !SearchEngine.isFrontPage($0) } ?? false }
 
     func pageChanged(to url: URL?) {
         if lastURL != url { lastURL = url }
+    }
+
+    /// Puts the page away. The browser with nothing in it is only an empty
+    /// screen, so Home comes up in its place.
+    func closePage() {
+        lastURL = nil
+        closed += 1
+        Shell.shared.leaveBrowser()
     }
 
     private init() {}
@@ -56,14 +69,13 @@ final class BrowserSession: ObservableObject {
     ///
     /// The web view is rebuilt on a different data store either way - that is
     /// what private mode *is* - and `makeUIView` reloads from `lastURL`. So
-    /// keeping the page is simply not clearing it, and closing it is clearing
-    /// it. Both directions offer both, because both directions cost the page
+    /// keeping the page is simply not closing it. Both directions offer both, because both directions cost the page
     /// and neither answer is obviously right: someone going private on a page
     /// usually wants to carry on reading it privately, and someone coming out
     /// may well want to bookmark what they were on.
     func setPrivateMode(_ on: Bool, keepingPage: Bool = false) {
         guard privateMode != on else { return }
-        if !keepingPage { lastURL = nil }
+        if !keepingPage { closePage() }
         privateMode = on
         // Bookmarks and resume points are explicit user actions and still
         // persist; only the passive record stops.

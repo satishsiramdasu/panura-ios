@@ -64,6 +64,10 @@ struct BrowserView: View {
             if !active { leave() }
             offerFound()
         }
+        .onChange(of: session.closed) { _ in
+            leave()
+            model.pageClosed()
+        }
         // The page goes quiet while a video plays in ours, and starts again when
         // the player closes.
         .onChange(of: playback.isPlayingSomething) { model.suspendPageMedia($0) }
@@ -125,8 +129,9 @@ struct BrowserView: View {
         WebViewContainer(model: model)
             // Private browsing is another data store, which a live web view
             // cannot be given: it gets a new one, without the back list and the
-            // cookies, as it should.
-            .id("\(session.privateMode)-\(autoPlayClick)-\(adBlock)")
+            // cookies, as it should. So does the browser when its page is closed.
+            .id("\(session.privateMode)-\(session.closed)-\(autoPlayClick)-\(adBlock)")
+            .overlay { if !model.isDrawn { ground.allowsHitTesting(false) } }
             .overlay(alignment: .top) {
                 if model.isLoading, model.progress < 1 {
                     ProgressView(value: model.progress)
@@ -153,11 +158,6 @@ struct BrowserView: View {
             let on = !session.privateMode
             model.setPrivateMode(on, keepingPage: keepPage)
             toast = on ? "Private browsing on" : "Private browsing off"
-        }
-        bar.closePage = {
-            model.pauseMedia()
-            // Not a blank page, which reads as a broken tab.
-            model.load(SearchEngine.current.home.absoluteString)
         }
         bar.url = model.currentURL
         bar.title = model.pageTitle
@@ -202,6 +202,8 @@ struct BrowserView: View {
     private func sheetGone() {
         let next = afterSheet
         afterSheet = nil
+        // A video link opened by itself has no page under it to go back to.
+        if !model.isDrawn, !model.isLoading { session.closePage() }
         next?()
     }
 

@@ -88,6 +88,11 @@ final class Shell: ObservableObject {
         section = destination
     }
 
+    /// Home instead of the browser. What is open over it stays open.
+    func leaveBrowser() {
+        if section == .web { section = .home }
+    }
+
     // What a page's first button says: Home where closing it leaves Home in
     // front, Back where something else is under it.
 

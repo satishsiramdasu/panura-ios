@@ -12,6 +12,8 @@ final class BrowserModel: ObservableObject {
         didSet { BrowserSession.shared.pageChanged(to: currentURL) }
     }
     @Published var pageTitle = ""
+    /// Something has been drawn. Until then a web view is a white sheet.
+    @Published var isDrawn = false
     /// The current page's own icon, reported by `FaviconScript`.
     ///
     /// Cleared the moment a navigation starts, so the pill never shows the
@@ -70,6 +72,11 @@ final class BrowserModel: ObservableObject {
 
     func load(_ text: String) {
         let url = Self.normalize(text)
+        // Not there yet: it opens on this page once it is.
+        guard webView != nil else {
+            currentURL = url
+            return
+        }
         clearFindings()
         switches = []
         prepare(for: url)
@@ -135,6 +142,18 @@ final class BrowserModel: ObservableObject {
         // that is about to be thrown away, and a kept page re-sniffs itself
         // when it reloads.
         clearFindings()
+    }
+
+    /// `BrowserSession` closed the page. Nothing here may still describe it.
+    func pageClosed() {
+        clearFindings()
+        currentURL = nil
+        pageTitle = ""
+        isDrawn = false
+        isLoading = false
+        progress = 0
+        canGoBack = false
+        canGoForward = false
     }
 
     // MARK: what each site is set to

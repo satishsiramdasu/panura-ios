@@ -133,7 +133,7 @@ struct HomeView: View {
                 onOpen: { Shell.shared.open(.browser) },
                 onClose: {
                     hiddenPage = store.lastVisited?.url ?? ""
-                    chrome.closePage()
+                    BrowserSession.shared.closePage()
                 }
             )
         } else if let last = lastPage {
