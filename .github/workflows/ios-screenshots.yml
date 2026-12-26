@@ -130,7 +130,7 @@ jobs:
             cp Tests/Screenshots/covers/cover-*.jpg Resources/
             # As wide as the phone is long, so that the player shot has no bars.
             [ "${{ inputs.device }}" = iphone ] && high=884 || high=1080
-            swift Tools/make-demo-clip.swift Resources/screenshot-demo.mp4 596 Resources/cover-bunny.jpg $high
+            swift Tools/make-demo-clip.swift Resources/screenshot-demo.mp4 596 Resources/cover-butterfly.jpg $high
           else
             swift Tools/make-demo-clip.swift Resources/screenshot-demo.mp4 14
           fi

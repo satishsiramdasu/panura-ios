@@ -65,8 +65,10 @@ final class StoreScreenshots: XCTestCase {
         // The first launch of a new simulator is a slow one, and is not kept for that.
         shoot("l00-warm", screen: "home", settle: Settle.plain * 4, tree: false, extra: listing)
         shoot("l01-found", screen: "found", settle: Settle.web, tree: false, extra: listing)
-        for page in ["remote", "home", "videos", "sources", "library"] {
-            shoot("l02-" + page, screen: page, settle: Settle.plain * 2, tree: false, extra: listing)
+        for page in ["home", "remote", "videos", "sources", "library"] {
+            // The remote opens over Home once that has settled.
+            let settle = Settle.plain * (page == "remote" ? 5 : 2)
+            shoot("l02-" + page, screen: page, settle: settle, tree: false, extra: listing)
         }
         for page in [
             "player-landscape", "player-portrait", "player-portrait-subtitles", "player-portrait-equalizer",

@@ -85,7 +85,7 @@ enum ScreenshotMode {
         switch screen {
         case "links", "links-playlist": return .links
         case "saved": return .saved
-        case "library": return .library(.history)
+        case "library": return .library(isListing ? .watching : .history)
         case "settings": return .settings(nil)
         case "settings-browser": return .settings(.browser)
         case "settings-subtitles": return .settings(.subtitles)
