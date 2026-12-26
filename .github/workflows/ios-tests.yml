@@ -75,6 +75,12 @@ jobs:
           mkdir -p build
           # The clip the player page is asked to play. Drawn, not downloaded.
           swift Tools/make-demo-clip.swift Resources/screenshot-demo.mp4 40
+          # A new Mac may not have found its simulators yet, and Xcode gives up
+          # on them after a minute and a half.
+          for n in $(seq 1 30); do
+            xcrun simctl list devices available | grep -q 'iPhone 16 Pro Max (' && break
+            echo "no simulator yet, $n"; sleep 10
+          done
           xcodebuild \
             -project PanuraPlayer.xcodeproj \
             -scheme PanuraPlayer \
