@@ -265,4 +265,26 @@ final class EpisodeTests: XCTestCase {
     func testAppleSaysWhenAVideoHasEnded() async throws { try await playsToItsEnd(AVPlayerModel()) }
 
     func testVLCSaysWhenAVideoHasEnded() async throws { try await playsToItsEnd(VLCPlayerModel()) }
+
+    /// Let go of at once, libVLC's own thread could be the last to hold it, and
+    /// ended the app.
+    func testAClosedVLCPlayerIsKeptUntilItHasStopped() async throws {
+        let clip = try XCTUnwrap(Bundle.main.url(forResource: "screenshot-demo", withExtension: "mp4"))
+        weak var player: AnyObject?
+        var model: VLCPlayerModel? = VLCPlayerModel()
+        let view = try XCTUnwrap(model?.makeVideoView())
+        player = model?.player
+        model?.start(item: MediaItem(title: "Clip", url: clip, isLocal: true), into: view)
+        let end = Date().addingTimeInterval(40)
+        while model?.isPlaying != true, Date() < end { try await Task.sleep(nanoseconds: 100_000_000) }
+        model?.stop()
+        model = nil
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertNotNil(player, "gone while it may still be stopping")
+
+        let gone = Date().addingTimeInterval(45)
+        while player != nil, Date() < gone { try await Task.sleep(nanoseconds: 500_000_000) }
+        XCTAssertNil(player, "never let go of")
+        BrowsingStore.shared.removeWatching(url: clip.absoluteString)
+    }
 }

@@ -190,6 +190,19 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         return options
     }
 
+    /// Stopping is not instant. The last pause is announced from libVLC's own
+    /// thread with the player attached, and where nothing else held it any more it
+    /// was taken apart right there, inside the callback, which ends the app.
+    private static func keepUntilStopped(_ old: VLCMediaPlayer) {
+        Task { @MainActor in
+            for _ in 0..<10 {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                if old.state == .stopped { break }
+            }
+            withExtendedLifetime(old) {}
+        }
+    }
+
     /// Another player, when the subtitle look is no longer the one it was made
     /// with. Everything that belongs to a player moves over; what belongs to the
     /// media is set again as that opens.
@@ -200,8 +213,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         old.delegate = nil
         old.drawable = nil
         old.stop()
-        // Stopping is not instant, and it ends on the main thread.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { withExtendedLifetime(old) {} }
+        Self.keepUntilStopped(old)
 
         playerOptions = options
         player = Self.makePlayer(options)
@@ -580,6 +592,7 @@ final class VLCPlayerModel: NSObject, ObservableObject {
         saveResume()
         wantsPlayback = false
         player.stop()
+        Self.keepUntilStopped(player)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         NotificationCenter.default.removeObserver(self)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
