@@ -83,14 +83,24 @@ final class PageHistoryTests: XCTestCase {
         }
     }
 
-    func testAPageIsWrittenOnceOpenAndAgainWhenItGivesItsName() {
+    func testAPageIsWrittenOnceItHasItsName() {
         let browsing = Browsing()
         browsing.loads("/go", "")
-        browsing.wait(0.2)
+        browsing.wait(1.5)
         browsing.loads("/a", "")
         browsing.wait(1)
         browsing.shows("/a", "A")
         browsing.wait(1)
+        browsing.shows("/a", "A")
+        browsing.wait(3)
+        XCTAssertEqual(browsing.written, ["/a A"])
+    }
+
+    func testAPageThatStaysWithoutANameIsWritten() {
+        let browsing = Browsing()
+        browsing.loads("/a", "")
+        browsing.wait(3)
+        XCTAssertEqual(browsing.written, ["/a "])
         browsing.shows("/a", "A")
         browsing.wait(3)
         XCTAssertEqual(browsing.written, ["/a ", "/a A"])

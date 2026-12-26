@@ -120,8 +120,10 @@ final class PageLog {
                 && PageHistory.key($0.url.absoluteString) != PageHistory.key(page.url.absoluteString)
         } ?? false
         last = page
-        write(OpenPage(url: page.url, title: inherited ? "" : page.title))
-        guard inherited else { return }
+        // With no name it may only be sending people on. One that stays is a page.
+        let nameless = page.title.isEmpty
+        if !nameless { write(OpenPage(url: page.url, title: inherited ? "" : page.title)) }
+        guard inherited || nameless else { return }
         later(2) { [weak self] in
             if let self, self.open() == page { self.write(page) }
         }
